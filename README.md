@@ -1,15 +1,10 @@
 # Meme Generator
 
-A Progressive Web App (PWA) for creating memes.
+A free meme maker for iPhone, Android and computers. Every font, color and layout is unlocked, with no ads and no forced watermark.
 
-## About
+**[Open the app](https://intelqong.github.io/meme-generator/)**
 
-A free meme maker for phones and computers, with nothing locked: no paywall, no ads, no forced watermark.
-It is plain HTML, CSS and JavaScript with no runtime dependencies. Memes are drawn with the [Canvas API](https://developer.mozilla.org/docs/Web/API/Canvas_API) and never leave your device.
-
-## Live demo
-
-👉 [Meme Generator](https://georapbox.github.io/meme-generator/)
+![Three phone screens: the template library, editing text on a template, and a poster layout](screenshots/phone.jpg)
 
 ## Features
 
@@ -22,24 +17,31 @@ It is plain HTML, CSS and JavaScript with no runtime dependencies. Memes are dra
 - Drafts saved automatically, reusable templates, favorites and recents
 - Full-resolution JPG or PNG through share, download or copy
 
-## Install on an iPhone
+## Install it on your phone
 
-Open the site in Safari, tap Share, then **Add to Home Screen**.
+**iPhone:** open [the app](https://intelqong.github.io/meme-generator/) in Safari, tap **Share**, then **Add to Home Screen**.
 
-## Where templates live
+**Android:** open it in Chrome, open the menu, then tap **Add to Home screen**.
 
-`src/js/editor/templates-data.js` lists every built-in template with its search words and text positions.
-To refresh the "New this month" row, add the picture to `src/assets/meme-templates` and an entry with `isNew` there.
+The first launch downloads about 10 MB so the app works offline. Imgflip templates work offline once you've used them.
 
-## Screenshots
+## Privacy
 
-The following screenshots show the application in action:
-
-![meme](screenshots/screenshot.png)
+There are no accounts and no tracking code. Your photos, drafts and fonts stay on your device. When you're online, the app loads its list of popular templates and their pictures from Imgflip.
 
 ## Development
 
-Below are the instructions for setting up the development environment.
+Plain HTML, CSS and JavaScript with no runtime dependencies, built with [Parcel](https://parceljs.org/). One [canvas](https://developer.mozilla.org/docs/Web/API/Canvas_API) renderer draws both the preview and the exported file, so they always match.
+
+| Where | What |
+| --- | --- |
+| `src/js/index.js` | Home screen: templates, search, drafts |
+| `src/js/editor/editor.js` | Editor screen and tools |
+| `src/js/editor/gestures.js` | Drag, pinch and rotate |
+| `src/js/editor/render.js` | Drawing the meme |
+| `src/js/editor/layouts.js` | Classic, caption bar, poster and other layouts |
+| `src/js/editor/looks.js` | Ready-made text looks |
+| `src/js/editor/templates-data.js` | Built-in templates, search words and text positions |
 
 ### Prerequisites
 
@@ -53,7 +55,7 @@ Once the correct Node version is active, the bundled npm version will be used au
 Clone the repository to your local machine:
 
 ```sh
-git clone git@github.com:georapbox/meme-generator.git
+git clone https://github.com/intelQong/meme-generator.git
 ```
 
 Navigate to the project's directory and install the dependencies:
@@ -71,6 +73,12 @@ npm start -- --open
 ```
 
 This will start the development server and open the application in your default web browser.
+
+### Adding a template
+
+1. Put the picture in `src/assets/meme-templates`.
+2. Add an entry to `LOCAL` in `src/js/editor/templates-data.js` with a name and words that describe the picture.
+3. Optionally add `boxes` to place the text, and `isNew` to show it under "New this month".
 
 ### Tests
 
@@ -98,6 +106,12 @@ npm run deploy
 ```
 
 This will build the application first and then deploy it to GitHub Pages in the `gh-pages` branch.
+
+## Credits
+
+Based on [Meme Generator](https://github.com/georapbox/meme-generator) by George Raptis. Popular templates come from [Imgflip](https://imgflip.com/). Each font's license sits beside it in `src/assets/fonts`.
+
+Many meme templates are film stills or photos that belong to their owners. The license below covers the code, not those pictures.
 
 ## License
 
