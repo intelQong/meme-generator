@@ -1,12 +1,12 @@
 {
-  "short_name": "Meme Generator",
+  "short_name": "Memes",
   "name": "Meme Generator",
-  "description": "Create memes by uploading an image or taking a photo.",
+  "description": "Free meme maker with every font, color and layout unlocked.",
   "screenshots": [
     {
       "src": "assets/app-icons/screenshots/screenshot.png",
       "type": "image/png",
-      "sizes": "2504x1752"
+      "sizes": "1170x1992"
     }
   ],
   "icons": [
@@ -27,7 +27,9 @@
     }
   ],
   "start_url": ".",
-  "background_color": "#f8f9fa",
-  "theme_color": "#f8f9fa",
-  "display": "standalone"
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "display": "standalone",
+  "orientation": "any",
+  "id": "."
 }

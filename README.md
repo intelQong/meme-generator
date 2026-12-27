@@ -4,10 +4,8 @@ A Progressive Web App (PWA) for creating memes.
 
 ## About
 
-This is a web application that allows users to create memes by adding text to images.
-The application is built with web technologies such as HTML, CSS, and JavaScript.
-It uses the [Canvas API](https://developer.mozilla.org/docs/Web/API/Canvas_API) to draw the meme text on the image. 
-Processing the image and text is done client-side, so no data is sent to any server.
+A free meme maker for phones and computers, with nothing locked: no paywall, no ads, no forced watermark.
+It is plain HTML, CSS and JavaScript with no runtime dependencies. Memes are drawn with the [Canvas API](https://developer.mozilla.org/docs/Web/API/Canvas_API) and never leave your device.
 
 ## Live demo
 
@@ -15,12 +13,23 @@ Processing the image and text is done client-side, so no data is sent to any ser
 
 ## Features
 
-Some of the key features of the application include creating memes by:
-- Selecting an image from your device
-- Selecting an image from the web (by URL)
-- Selecting an image from the gallery
-- Taking a photo with your device's web camera
-- Using a solid color as background
+- About 100 built-in templates that work offline, plus Imgflip's current most popular formats when online
+- Search by name or by describing the picture ("man looking back at another woman")
+- Layouts: classic, caption bar, social post, poster, breaking news, quote and freestyle
+- Drag, pinch and rotate text, stickers and your own pictures; snapping, layers, undo and redo
+- 37 fonts plus your own, 16 ready-made looks, gradients, outlines, shadows, glow, curved text, highlighted words
+- Square, portrait, story and wide sizes
+- Drafts saved automatically, reusable templates, favorites and recents
+- Full-resolution JPG or PNG through share, download or copy
+
+## Install on an iPhone
+
+Open the site in Safari, tap Share, then **Add to Home Screen**.
+
+## Where templates live
+
+`src/js/editor/templates-data.js` lists every built-in template with its search words and text positions.
+To refresh the "New this month" row, add the picture to `src/assets/meme-templates` and an entry with `isNew` there.
 
 ## Screenshots
 
@@ -62,6 +71,13 @@ npm start -- --open
 ```
 
 This will start the development server and open the application in your default web browser.
+
+### Tests
+
+```sh
+npm run lint
+npm test
+```
 
 ### Building the application for production
 

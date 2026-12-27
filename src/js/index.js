@@ -1,777 +1,356 @@
-import 'emoji-picker-element';
-import insertTextAtCursor from 'insert-text-at-cursor';
-import { CapturePhoto } from '@georapbox/capture-photo-element/dist/capture-photo-defined.js';
-import { isWebShareSupported } from '@georapbox/web-share-element/dist/is-web-share-supported.js';
-import '@georapbox/theme-toggle/dist/theme-toggle-defined.js';
-import '@georapbox/web-share-element/dist/web-share-defined.js';
-import '@georapbox/modal-element/dist/modal-element-defined.js';
-import '@georapbox/files-dropzone-element/dist/files-dropzone-defined.js';
-import '@georapbox/alert-element/dist/alert-element-defined.js';
-import 'bootstrap/dist/css/bootstrap.min.css';
-import '../css/main.css';
-import { ACCEPTED_MIME_TYPES } from './constants.js';
-import { uid } from './utils/uid.js';
-import { fileFromUrl } from './utils/file-from-url.js';
+import { $, esc, icon, imageFrom, pickFile, toast } from './ui.js';
 import { storage } from './utils/storage.js';
-import { isSolidColorSelected } from './utils/is-solid-color-selected.js';
-import { customFonts, loadCustomFont } from './custom-fonts.js';
-import { Textbox } from './textbox.js';
-import { Canvas } from './canvas.js';
-import { toastify } from './toastify.js';
+import { uid } from './utils/uid.js';
+import { addAsset, deleteMeme, listMemes, openMeme, restoreFonts } from './editor/store.js';
+import { fetchOnline, merge, search } from './editor/templates.js';
+import { applyLayout } from './editor/layouts.js';
+import { addImageLayer, closeEditor, isEditing, openEditor } from './editor/editor.js';
 
-const canvas = Canvas.createInstance(document.getElementById('canvas'));
-const videoModal = document.getElementById('videoModal');
-const downloadModal = document.getElementById('downloadModal');
-const capturePhotoEl = document.querySelector('capture-photo');
-const cameraSelect = document.getElementById('cameraSelect');
-const capturePhotoButton = document.getElementById('capturePhotoButton');
-const torchButton = document.getElementById('torchButton');
-const dropzoneEl = document.querySelector('files-dropzone');
-const instructionsEl = document.getElementById('instructions');
-const imageUploadMethodSelect = document.getElementById('imageUploadMethodSelect');
-const fileSelectBtn = document.getElementById('fileSelectBtn');
-const imageUrlForm = document.getElementById('imageUrlForm');
-const addTextboxBtn = document.getElementById('addTextboxBtn');
-const textboxesContainer = document.getElementById('textboxesContainer');
-const generateMemeBtn = document.getElementById('generateMemeBtn');
-const openVideoModalBtn = document.getElementById('openVideoModalBtn');
-const downloadMemeBtn = document.getElementById('downloadMemeBtn');
-const downloadMemePreview = document.getElementById('downloadMemePreview');
-const webShareComponent = document.querySelector('web-share');
-const galleryEl = document.getElementById('gallery');
-const gallerySearchEl = document.getElementById('gallerySearch');
-const galleryNoResultsEl = galleryEl.querySelector('.gallery__no-results');
-const solidColorForm = document.getElementById('solidColorForm');
-const uploadMethodEls = document.querySelectorAll('.upload-method');
-const removeConfirmationModal = document.getElementById('removeConfirmationModal');
-const removeTextForm = document.getElementById('removeTextForm');
-const maxImageDimensionsForm = document.getElementById('maxImageDimensionsForm');
-const maxImageDimensionsSelect = maxImageDimensionsForm['maxImageDimensions'];
-const clearCanvasBtn = document.getElementById('clearCanvasBtn');
-const maxImageDimensionsFromStorage = storage.get('maxImageDimensions');
-let shouldFocusOnTextboxCreate = false;
-let selectedImage = null;
-let reqAnimFrame = null;
+let templates = merge([]);
+let filter = 'all';
+let mine = [];
 
-document.addEventListener('web-share:error', handleWebShareError);
-document.addEventListener('capture-photo:video-play', handleCapturePhotoVideoPlay, { once: true });
-document.addEventListener('capture-photo:error', handleCapturePhotoError);
-document.addEventListener('capture-photo:success', handleCapturePhotoSuccess);
-document.addEventListener('modal-open', handleModalOpen);
-document.addEventListener('modal-close', handleModalClose);
-document.addEventListener('emoji-click', handleEmojiPickerSelection);
-document.addEventListener('textbox-create', handleTextboxCreate);
-document.addEventListener('textbox-remove', handleTextboxDelete);
-fileSelectBtn.addEventListener('click', handleFileSelectClick);
-openVideoModalBtn.addEventListener('click', handleOpenVideoModalButtonClick);
-addTextboxBtn.addEventListener('click', handleAddTextboxBtnClick);
-generateMemeBtn.addEventListener('click', generateMeme);
-downloadMemeBtn.addEventListener('click', () => (downloadModal.open = false));
-imageUrlForm.addEventListener('submit', handleImageUploadFromURL);
-dropzoneEl.addEventListener('files-dropzone-drop-accepted', handleDropFilesAccepted);
-textboxesContainer.addEventListener('input', handleTextboxesContainerInput);
-textboxesContainer.addEventListener('change', handleTextboxesContainerChange);
-textboxesContainer.addEventListener('click', handleTextboxesContainerClick);
-textboxesContainer.addEventListener('pointerdown', handleTextboxesContainerPointerdown);
-textboxesContainer.addEventListener('pointerup', handleTextboxesContainerPointerup);
-textboxesContainer.addEventListener('pointerout', handleTextboxesContainerPointerout);
-textboxesContainer.addEventListener('keydown', handleTextboxesContainerKeyDown);
-textboxesContainer.addEventListener('keyup', handleTextboxesContainerKeyUp);
-imageUploadMethodSelect.addEventListener('change', handleUploadMethodChange);
-galleryEl.addEventListener('click', handleGalleryClick);
-gallerySearchEl.addEventListener('input', handleGallerySearchInput);
-solidColorForm.addEventListener('input', handleSolidColorFormInput);
-removeTextForm.addEventListener('submit', handleTextRemoveFormSubmit);
-maxImageDimensionsForm.addEventListener('change', handleMaxImageDimensionsFormChange);
-clearCanvasBtn.addEventListener('click', handleClearCanvas);
-cameraSelect.addEventListener('change', handleCameraSelectChange);
-capturePhotoButton.addEventListener('click', handleCapturePhotoButtonClick);
-torchButton.addEventListener('click', handleTorchButtonClick);
-window.addEventListener('beforeunload', handleBeforeunload);
+const favorites = new Set(storage.get('favorites') ?? []);
+const recent = storage.get('recent') ?? [];
 
-galleryEl.querySelectorAll('button > img')?.forEach(image => {
-  image.setAttribute('title', image.getAttribute('alt'));
-});
+/* ---------- Starting a meme ---------- */
 
-Textbox.create();
-
-dropzoneEl.accept = ACCEPTED_MIME_TYPES;
-
-renderAcceptedImageFormats(ACCEPTED_MIME_TYPES, instructionsEl);
-
-customFonts.forEach(({ name, path, style, weight }) => {
-  loadCustomFont(name, path, { style, weight });
-});
-
-if (maxImageDimensionsFromStorage) {
-  maxImageDimensionsSelect.value = maxImageDimensionsFromStorage;
-}
-
-maxImageDimensionsSelect.disabled = false;
-
-function renderAcceptedImageFormats(acceptedMimeTypes, rootEl) {
-  if (!rootEl) {
-    return;
+function newDoc({ ratio, asset = null, boxes = null, layout = 'classic', bg }) {
+  const doc = {
+    v: 1,
+    ratio,
+    boxes,
+    aspect: null,
+    pad: '#ffffff',
+    mark: '',
+    layers: [],
+    photo: { asset, x: 0, y: 0, w: 1000, h: 1000 * ratio }
+  };
+  applyLayout(doc, layout);
+  if (bg) {
+    doc.bg = bg;
   }
-
-  const extensions = acceptedMimeTypes.map(mimeType => mimeType.split('/')[1]);
-  const str = `Supported image formats: ${extensions.join(', ')}`;
-  const div = document.createElement('div');
-  const small = document.createElement('small');
-
-  small.textContent = str;
-  div.appendChild(small);
-  rootEl.appendChild(small);
+  return doc;
 }
 
-async function generateMeme() {
-  const dataUrl = canvas.toDataURL('image/png');
-  const filename = `${uid('meme')}.png`;
-
-  // Prepare download link
-  const downloadLink = dataUrl.replace('image/png', 'image/octet-stream');
-  downloadMemeBtn.download = filename;
-  downloadMemeBtn.href = downloadLink;
-  downloadMemePreview.width = canvas.getDimensions().width;
-  downloadMemePreview.height = canvas.getDimensions().height;
-  downloadMemePreview.src = downloadLink;
-
-  // Prepare for sharing file
-  if (isWebShareSupported()) {
-    try {
-      const file = await fileFromUrl({
-        url: dataUrl,
-        filename,
-        mimeType: 'image/png'
-      }).catch(err => {
-        toastify(`<strong>Error preparing meme for sharing</strong><br><small>${err.message}</small>`, {
-          trustDangerousInnerHTML: true,
-          variant: 'danger',
-          announce: 'alert'
-        });
-      });
-
-      if (file && isWebShareSupported({ files: [file] })) {
-        webShareComponent.shareFiles = [file];
-        webShareComponent.hidden = false;
-      }
-    } catch (error) {
-      console.error(error);
-    }
+function edit(doc, name, id = uid('meme', Date.now().toString(36))) {
+  $('#home').hidden = true;
+  $('#editor').hidden = false;
+  if (location.hash !== '#edit') {
+    history.pushState(null, '', '#edit');
   }
-
-  window.requestAnimationFrame(() => {
-    downloadModal.open = true;
-  });
+  openEditor({ id, doc, name });
 }
 
-function setImageMaxDimensions(image) {
-  const maxImageDimensionsSelect = maxImageDimensionsForm['maxImageDimensions'];
-  const [maxWidthValue, maxHeightValue] = maxImageDimensionsSelect.value.split('x');
-  const MAX_WIDTH = Number(maxWidthValue) || 800;
-  const MAX_HEIGHT = Number(maxHeightValue) || 600;
-  let width = image.width;
-  let height = image.height;
-
-  if (width > height) {
-    if (width > MAX_WIDTH) {
-      height *= MAX_WIDTH / width;
-      width = MAX_WIDTH;
-    }
-  } else {
-    if (height > MAX_HEIGHT) {
-      width *= MAX_HEIGHT / height;
-      height = MAX_HEIGHT;
-    }
-  }
-
-  canvas.setDimensions({ width, height });
-}
-
-function afterImageSelect() {
-  canvas.draw(selectedImage, Textbox.getAll()).show();
-  dropzoneEl.classList.add('dropzone--accepted');
-  dropzoneEl.disabled = true;
-  generateMemeBtn.disabled = false;
-  instructionsEl.hidden = true;
-  clearCanvasBtn.hidden = false;
-}
-
-function handleImageLoad(evt) {
-  selectedImage = evt.target;
-  setImageMaxDimensions(selectedImage);
-  afterImageSelect();
-}
-
-function handleSolidColorFormInput(evt) {
-  const DEFAULT_WIDTH = 800;
-  const DEFAULT_HEIGHT = 600;
-
-  if (evt.target === solidColorForm['canvasColor']) {
-    selectedImage = evt.target.value;
-  }
-
-  if (isSolidColorSelected(selectedImage)) {
-    canvas.setDimensions({
-      width: Number(solidColorForm['canvasWidth'].value) || DEFAULT_WIDTH,
-      height: Number(solidColorForm['canvasHeight'].value) || DEFAULT_HEIGHT
-    });
-
-    afterImageSelect();
-  }
-}
-
-function handleFileSelect(file) {
-  if (!file) {
-    return;
-  }
-
-  const image = new Image();
-  const reader = new FileReader();
-
-  reader.addEventListener('load', function (evt) {
-    const data = evt.target.result;
-    image.addEventListener('load', handleImageLoad);
-    image.src = data;
-  });
-
-  reader.readAsDataURL(file);
-}
-
-function handleOpenVideoModalButtonClick() {
-  videoModal.open = true;
-}
-
-function handleTextPropChange(element, textboxId, prop) {
-  const textboxData = Textbox.getById(textboxId).getData();
-
-  switch (element.type) {
-    case 'checkbox':
-      textboxData[prop] = element.checked;
-      break;
-    case 'number':
-      textboxData[prop] = Number(element.value);
-      break;
-    default:
-      textboxData[prop] = element.value;
-  }
-
-  canvas.draw(selectedImage, Textbox.getAll());
-}
-
-function handleAddTextboxBtnClick() {
-  return Textbox.create();
-}
-
-async function handleImageUploadFromURL(evt) {
-  evt.preventDefault();
-
-  const form = evt.target;
-  const submitButton = form.querySelector('button[type="submit"]');
-  const imageUrl = form['imageUrl'].value;
-  const errorMessage = `<strong>Error loading image</strong><br><small class="d-block text-truncate">Failed to fetch image from ${imageUrl || ''}.</small>`;
-
-  if (!imageUrl.trim()) {
-    return;
-  }
-
-  submitButton.disabled = true;
-  submitButton.querySelector('.spinner').hidden = false;
-  submitButton.querySelector('.label').hidden = true;
-
+async function startFromBlob(blob, { name = 'My meme', boxes, texts } = {}) {
+  let asset;
   try {
-    const file = await fileFromUrl({
-      url: imageUrl
-    }).catch(() => {
-      toastify(errorMessage, {
-        trustDangerousInnerHTML: true,
-        variant: 'danger',
-        announce: 'alert'
-      });
-    });
-
-    if (file) {
-      handleFileSelect(file);
-    }
-  } catch {
-    toastify(errorMessage, {
-      trustDangerousInnerHTML: true,
-      variant: 'danger',
-      announce: 'alert'
-    });
-  } finally {
-    submitButton.disabled = false;
-    submitButton.querySelector('.spinner').hidden = true;
-    submitButton.querySelector('.label').hidden = false;
-  }
-}
-
-function moveTextUsingArrowbuttons(textboxId, direction) {
-  return function () {
-    const textboxEl = document.getElementById(textboxId);
-    const offsetYInput = textboxEl.querySelector('[data-input="offsetY"]');
-    const offsetXInput = textboxEl.querySelector('[data-input="offsetX"]');
-    const textbox = Textbox.getById(textboxId);
-
-    if (!textbox) {
-      return;
-    }
-
-    const textboxData = textbox.getData();
-
-    direction = direction.toLowerCase();
-
-    switch (direction) {
-      case 'up':
-        textboxData.offsetY -= 1;
-        offsetYInput.value = textboxData.offsetY;
-        break;
-      case 'down':
-        textboxData.offsetY += 1;
-        offsetYInput.value = textboxData.offsetY;
-        break;
-      case 'left':
-        textboxData.offsetX -= 1;
-        offsetXInput.value = textboxData.offsetX;
-        break;
-      case 'right':
-        textboxData.offsetX += 1;
-        offsetXInput.value = textboxData.offsetX;
-        break;
-    }
-
-    canvas.draw(selectedImage, Textbox.getAll());
-
-    reqAnimFrame = requestAnimationFrame(moveTextUsingArrowbuttons(textboxId, direction));
-  };
-}
-
-function handleUploadMethodChange(evt) {
-  uploadMethodEls.forEach(el => (el.hidden = el.id !== evt.target.value));
-  maxImageDimensionsForm.hidden = evt.target.value === 'solidColorForm';
-}
-
-function handleFileSelectClick() {
-  if (typeof dropzoneEl.openFileDialog === 'function') {
-    // NOTE: Always enable dropzone before opening dialog
-    // in case it was previously disabled after image selection.
-    dropzoneEl.disabled = false;
-    dropzoneEl.openFileDialog();
-  }
-}
-
-function handleDropFilesAccepted(evt) {
-  const [file] = evt.detail.acceptedFiles;
-
-  if (file) {
-    handleFileSelect(file);
-  }
-}
-
-function handleTextboxesContainerInput(evt) {
-  const inputMap = {
-    text: 'text',
-    fillColor: 'fillColor',
-    strokeColor: 'strokeColor',
-    font: 'font',
-    fontSize: 'fontSize',
-    fontWeight: 'fontWeight',
-    textAlign: 'textAlign',
-    shadowBlur: 'shadowBlur',
-    offsetY: 'offsetY',
-    offsetX: 'offsetX',
-    rotate: 'rotate',
-    strokeWidth: 'strokeWidth',
-    textBackgroundEnabled: 'textBackgroundEnabled',
-    textBackgroundColor: 'textBackgroundColor'
-  };
-  const element = evt.target;
-  const prop = inputMap[element.dataset.input];
-
-  if (!prop) {
+    asset = await addAsset(blob);
+  } catch (err) {
+    console.error(err);
+    toast("That file couldn't be opened as a picture. Try a JPG, PNG or WebP.");
     return;
   }
-
-  const textboxId = element.closest('[data-section="textbox"]').id;
-  handleTextPropChange(element, textboxId, prop);
+  const doc = newDoc({ ratio: asset.ratio, asset: asset.id, boxes });
+  texts?.forEach((text, i) => doc.layers[i] && (doc.layers[i].text = text));
+  edit(doc, name);
 }
 
-function handleTextboxesContainerChange(evt) {
-  const element = evt.target;
-  const textboxId = element.closest('[data-section="textbox"]').id;
-  let prop;
-
-  if (element.matches('[data-input="allCaps"]')) {
-    prop = 'allCaps';
-  }
-
-  if (prop) {
-    handleTextPropChange(element, textboxId, prop);
-  }
-}
-
-function handleTextboxesContainerClick(evt) {
-  const element = evt.target;
-
-  if (element.matches('[data-button="settings"]')) {
-    const textboxEl = element.closest('[data-section="textbox"]');
-    const textboxSettingsEl = textboxEl?.querySelector('[data-section="advanced-settings"]');
-
-    if (textboxSettingsEl) {
-      textboxSettingsEl.hidden = !textboxSettingsEl.hidden;
+async function startFromTemplate(template, texts) {
+  document.body.classList.add('busy');
+  try {
+    const res = await fetch(template.url);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
     }
+    await startFromBlob(await res.blob(), { name: template.name, boxes: template.boxes, texts });
+    recent.splice(0, recent.length, ...[template.id, ...recent.filter(id => id !== template.id)].slice(0, 24));
+    storage.set('recent', recent);
+  } catch (err) {
+    console.error(err);
+    toast(
+      navigator.onLine
+        ? "That template didn't load. Try again."
+        : "You're offline, and this template hasn't been used before."
+    );
+  } finally {
+    document.body.classList.remove('busy');
   }
+}
 
-  if (element.matches('[data-button="duplicate-text-box"')) {
-    const currentTextboxEl = element.closest('[data-section="textbox"]');
-    const currentTextboxData = Textbox.getById(currentTextboxEl.id);
-    Textbox.create({ ...currentTextboxData.data });
+async function startFromSaved(id) {
+  try {
+    const record = await openMeme(id);
+    // Opening a saved template starts a fresh copy; opening a meme continues it.
+    edit(structuredClone(record.doc), record.name, record.template ? undefined : record.id);
+  } catch (err) {
+    console.error(err);
+    toast("That meme couldn't be opened.");
   }
+}
 
-  if (element.matches('[data-button="delete-text-box"]')) {
-    const textboxId = element.closest('[data-section="textbox"]').id;
-    const textboxToDelete = Textbox.getById(textboxId);
+/* ---------- Home ---------- */
 
-    if (textboxToDelete && textboxToDelete.data.text.trim()) {
-      const textboxIdInput = removeTextForm['textbox-id'];
+const tile = t => `
+  <li class="tile">
+    <button class="tile-open" data-template="${esc(t.id)}">
+      <img src="${esc(t.url)}" alt="" loading="lazy" decoding="async" ${t.id.startsWith('online') ? 'crossorigin="anonymous"' : ''}>
+      <span>${esc(t.name)}</span>
+    </button>
+    <button class="tile-fav" data-fav="${esc(t.id)}" aria-pressed="${favorites.has(t.id)}" aria-label="Favorite ${esc(t.name)}">${icon('heart')}</button>
+  </li>`;
 
-      if (textboxIdInput) {
-        textboxIdInput.value = textboxId;
-        removeConfirmationModal.open = true;
+function renderTemplates() {
+  const query = $('#search').value;
+  let list = templates;
+  if (filter === 'favorites') {
+    list = list.filter(t => favorites.has(t.id));
+  } else if (filter === 'recent') {
+    list = recent.map(id => templates.find(t => t.id === id)).filter(Boolean);
+  }
+  list = search(list, query);
+  $('#templates').innerHTML = list.map(tile).join('');
+  $('#noTemplates').hidden = list.length > 0;
+  $('#noTemplates').textContent = query
+    ? 'Nothing matches that. Try describing the picture differently, or start from your own photo.'
+    : filter === 'favorites'
+      ? 'Tap the heart on a template to keep it here.'
+      : 'Templates you use will show up here.';
+  const browsing = !query && filter === 'all';
+  $('#newSection').hidden = !browsing;
+  $('#mineSection').hidden = !browsing || !mine.length;
+}
+
+function renderNew() {
+  const fresh = templates.filter(t => t.isNew).sort((a, b) => a.isNew - b.isNew);
+  $('#newTemplates').innerHTML = fresh.map(tile).join('');
+}
+
+async function renderMine() {
+  try {
+    mine = await listMemes();
+  } catch (err) {
+    console.error(err);
+    mine = [];
+  }
+  $('#mineSection').hidden = !mine.length;
+  $('#mine').innerHTML = mine
+    .map(
+      m => `
+      <li class="tile">
+        <button class="tile-open" data-mine="${esc(m.id)}">
+          <img src="${esc(m.thumb)}" alt="">
+          <span>${m.template ? 'Template: ' : ''}${esc(m.name)}</span>
+        </button>
+        <button class="tile-fav" data-delete="${esc(m.id)}" aria-label="Delete ${esc(m.name)}">${icon('trash')}</button>
+      </li>`
+    )
+    .join('');
+}
+
+async function removeMine(id) {
+  // Hide first, delete for real only once the chance to undo has passed.
+  const li = $(`[data-mine="${CSS.escape(id)}"]`).closest('li');
+  li.hidden = true;
+  const pending = setTimeout(async () => {
+    await deleteMeme(id).catch(console.error);
+    if (!isEditing()) {
+      renderMine();
+    }
+  }, 6000);
+  toast('Deleted.', {
+    label: 'Undo',
+    run: () => {
+      clearTimeout(pending);
+      li.hidden = false;
+    }
+  });
+}
+
+const starters = {
+  async photo() {
+    const file = await pickFile('image/*');
+    if (file) {
+      startFromBlob(file);
+    }
+  },
+  async camera() {
+    // Phones have a better camera app than anything a web page can draw.
+    if (matchMedia('(pointer: coarse)').matches) {
+      const file = await pickFile('image/*', 'environment');
+      if (file) {
+        startFromBlob(file);
       }
     } else {
-      Textbox.remove(textboxId);
+      openCamera();
     }
+  },
+  blank() {
+    edit(newDoc({ ratio: 1, bg: '#ffd60a' }), 'Blank meme');
+  },
+  link() {
+    $('#linkDialog').showModal();
+  },
+  hero() {
+    startFromTemplate(
+      templates.find(t => t.id === 'x-x-everywhere'),
+      ['Memes', 'Memes everywhere']
+    );
   }
-}
+};
 
-function handleTextRemoveFormSubmit(evt) {
-  evt.preventDefault();
-  const textboxId = evt.target['textbox-id'].value;
-
-  if (textboxId) {
-    Textbox.remove(textboxId);
-    removeConfirmationModal.open = false;
-  }
-}
-
-function handleTextboxesContainerPointerdown(evt) {
-  const element = evt.target;
-  const textboxEl = element.closest('[data-section="textbox"]');
-
-  if (!textboxEl) {
-    return;
-  }
-
-  if (element.matches('[data-action="move-text"]')) {
-    reqAnimFrame = requestAnimationFrame(moveTextUsingArrowbuttons(textboxEl.id, element.getAttribute('aria-label')));
-  }
-}
-
-function handleTextboxesContainerPointerup(evt) {
-  const element = evt.target;
-
-  if (element.matches('[data-action="move-text"]')) {
-    cancelAnimationFrame?.(reqAnimFrame);
-    reqAnimFrame = null;
-  }
-}
-
-function handleTextboxesContainerPointerout(evt) {
-  const element = evt.target;
-
-  if (element.matches('[data-action="move-text"]')) {
-    cancelAnimationFrame?.(reqAnimFrame);
-    reqAnimFrame = null;
-  }
-}
-
-function handleTextboxesContainerKeyDown(evt) {
-  const element = evt.target;
-  const textboxEl = element.closest('[data-section="textbox"]');
-
-  if (element.matches('[data-action="move-text"]')) {
-    if (evt.key === ' ' || evt.key === 'Enter') {
-      if (reqAnimFrame) {
-        cancelAnimationFrame(reqAnimFrame);
-      }
-      reqAnimFrame = requestAnimationFrame(moveTextUsingArrowbuttons(textboxEl.id, element.getAttribute('aria-label')));
-    }
-  }
-}
-
-function handleTextboxesContainerKeyUp(evt) {
-  const element = evt.target;
-
-  if (element.matches('[data-action="move-text"]')) {
-    if (evt.key === ' ' || evt.key === 'Enter') {
-      if (reqAnimFrame) {
-        cancelAnimationFrame(reqAnimFrame);
-      }
-      reqAnimFrame = null;
-    }
-  }
-}
-
-async function handleGalleryClick(evt) {
+$('#home').addEventListener('click', evt => {
   const button = evt.target.closest('button');
-
   if (!button) {
     return;
   }
+  const { template, fav, mine: mineId, delete: deleteId, filter: chip, start } = button.dataset;
 
-  const img = button.querySelector('img');
-  const errorMessage = `<strong>Error loading image</strong><br><small>Failed to load image: "${img.alt || ''}".</small>`;
+  if (template) {
+    startFromTemplate(templates.find(t => t.id === template));
+  } else if (fav) {
+    favorites[favorites.has(fav) ? 'delete' : 'add'](fav);
+    storage.set('favorites', [...favorites]);
+    document
+      .querySelectorAll(`[data-fav="${CSS.escape(fav)}"]`)
+      .forEach(b => b.setAttribute('aria-pressed', favorites.has(fav)));
+    if (filter === 'favorites') {
+      renderTemplates();
+    }
+  } else if (mineId) {
+    startFromSaved(mineId);
+  } else if (deleteId) {
+    removeMine(deleteId);
+  } else if (chip) {
+    filter = chip;
+    document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b === button));
+    renderTemplates();
+  } else if (start) {
+    starters[start]();
+  }
+});
 
+/* ---------- Picture from a link ---------- */
+
+$('#linkForm').addEventListener('submit', async evt => {
+  evt.preventDefault();
+  const url = $('#linkInput').value.trim();
+  const error = $('#linkError');
+  error.hidden = true;
   try {
-    const file = await fileFromUrl({
-      url: img.src
-    }).catch(() => {
-      toastify(errorMessage, {
-        trustDangerousInnerHTML: true,
-        variant: 'danger',
-        announce: 'alert'
-      });
-    });
-
-    if (file) {
-      handleFileSelect(file);
+    const res = await fetch(url);
+    const blob = await res.blob();
+    if (!res.ok || !blob.type.startsWith('image/')) {
+      throw new Error('Not a picture');
     }
+    $('#linkDialog').close();
+    $('#linkForm').reset();
+    startFromBlob(blob);
   } catch {
-    toastify(errorMessage, {
-      trustDangerousInnerHTML: true,
-      variant: 'danger',
-      announce: 'alert'
-    });
+    error.textContent =
+      "That site doesn't let other apps load its pictures, or the link isn't a picture. Save it to your device, then choose Your photo.";
+    error.hidden = false;
+  }
+});
+
+/* ---------- Webcam (computers) ---------- */
+
+async function openCamera() {
+  const dialog = $('#cameraDialog');
+  const video = $('#cameraVideo');
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 } } });
+    dialog.showModal();
+    await video.play();
+  } catch (err) {
+    console.error(err);
+    toast('No camera available. Check that one is connected and allowed for this site.');
   }
 }
 
-function handleGallerySearchInput(evt) {
-  const query = evt.target.value.toLowerCase().trim();
-  const galleryItems = galleryEl.querySelectorAll('button');
+$('#cameraDialog').addEventListener('close', () => {
+  $('#cameraVideo')
+    .srcObject?.getTracks()
+    .forEach(track => track.stop());
+  $('#cameraVideo').srcObject = null;
+});
 
-  galleryItems.forEach(item => {
-    const alt = (item.querySelector('img').getAttribute('alt') || '').toLowerCase();
-    item.hidden = !alt.includes(query);
-  });
+$('#cameraShoot').addEventListener('click', () => {
+  const video = $('#cameraVideo');
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.toBlob(
+    blob => {
+      $('#cameraDialog').close();
+      startFromBlob(blob);
+    },
+    'image/jpeg',
+    0.92
+  );
+});
 
-  galleryNoResultsEl.hidden = !!galleryEl.querySelector('button:not([hidden])');
-}
-
-function handleWebShareError() {
-  downloadModal.open = false;
-  toastify('<strong>Error sharing</strong><br><small>There was an error while trying to share your meme.</small>', {
-    trustDangerousInnerHTML: true,
-    variant: 'danger',
-    announce: 'alert'
-  });
-}
-
-function handleCapturePhotoError(evt) {
-  const error = evt.detail.error;
-  let errorMessage = 'An error occurred while trying to capture photo.';
-
-  if (error instanceof Error && (error.name === 'NotAllowedError' || error.name === 'NotFoundError')) {
-    errorMessage += ' Make sure you have a camera connected and you have granted the appropriate permissions.';
+document.addEventListener('click', evt => {
+  if (evt.target.closest('[data-close]')) {
+    evt.target.closest('dialog').close();
   }
+});
 
-  toastify(`<strong>Error capturing photo</strong><br><small>${errorMessage}</small>`, {
-    trustDangerousInnerHTML: true,
-    variant: 'danger',
-    announce: 'alert'
-  });
+/* ---------- Drop and paste ---------- */
 
-  videoModal.open = false;
-  console.error(error);
-}
+const receive = file => (isEditing() ? addImageLayer(file) : startFromBlob(file));
 
-function handleCapturePhotoSuccess(evt) {
-  videoModal.open = false;
-  const image = new Image();
-  image.addEventListener('load', handleImageLoad);
-  image.src = evt.detail.dataURI;
-}
-
-function handleModalOpen(evt) {
-  if (evt.target.id === 'videoModal') {
-    if (capturePhotoEl && typeof capturePhotoEl.startVideoStream === 'function') {
-      capturePhotoEl.startVideoStream();
-    }
+document.addEventListener('dragover', evt => evt.preventDefault());
+document.addEventListener('drop', evt => {
+  evt.preventDefault();
+  const file = imageFrom(evt.dataTransfer);
+  if (file) {
+    receive(file);
   }
-}
-
-function handleModalClose(evt) {
-  if (evt.target.id === 'videoModal') {
-    if (capturePhotoEl && typeof capturePhotoEl.stopVideoStream === 'function') {
-      capturePhotoEl.stopVideoStream();
-    }
-  }
-
-  if (evt.target.id === 'removeConfirmationModal') {
-    removeTextForm.reset();
-  }
-}
-
-function handleEmojiPickerSelection(evt) {
-  const textboxEl = evt.target.closest('[data-section="textbox"]');
-
-  if (textboxEl) {
-    const input = textboxEl.querySelector('[data-input="text"]');
-    const emoji = evt.detail.unicode;
-
-    if (input) {
-      insertTextAtCursor(input, emoji);
-    }
-  }
-}
-
-function handleMaxImageDimensionsFormChange(evt) {
-  if (evt.target.matches('[name="maxImageDimensions"]')) {
-    storage.set('maxImageDimensions', evt.target.value);
-  }
-
-  if (!selectedImage || isSolidColorSelected(selectedImage)) {
-    return;
-  }
-
-  setImageMaxDimensions(selectedImage);
-  canvas.draw(selectedImage, Textbox.getAll());
-}
-
-function handleTextboxCreate(evt) {
-  const textbox = evt.detail.textbox;
-  const textboxEl = Textbox.createElement(textbox, shouldFocusOnTextboxCreate);
-
-  shouldFocusOnTextboxCreate = true;
-  textboxesContainer.appendChild(textboxEl);
-
-  if (textbox.getData().text) {
-    canvas.draw(selectedImage, Textbox.getAll());
-  }
-}
-
-function handleTextboxDelete(evt) {
-  const textboxEl = document.getElementById(evt.detail.id);
-  textboxEl?.remove();
-
-  textboxesContainer.querySelectorAll('[data-section="textbox"]').forEach((el, idx) => {
-    el.querySelector('[data-input="text"]').setAttribute('placeholder', `Text #${idx + 1}`);
-  });
-
-  canvas.draw(selectedImage, Textbox.getAll());
-}
-
-function handleClearCanvas(evt) {
-  if (!selectedImage) {
-    return;
-  }
-
-  evt.stopPropagation();
-  selectedImage = null;
-  dropzoneEl.classList.remove('dropzone--accepted');
-  generateMemeBtn.disabled = true;
-  instructionsEl.hidden = false;
-  clearCanvasBtn.hidden = true;
-  dropzoneEl.disabled = false;
-  canvas.clear().hide();
-}
-
-function toggleTorchButtonStatus(options = {}) {
-  const defaults = {
-    el: document.getElementById('torchButton'),
-    isTorchOn: false
-  };
-  const { el, isTorchOn } = { ...defaults, ...options };
-  const iconPaths = el.querySelectorAll('svg path');
-
-  if (iconPaths.length !== 2) {
-    return;
-  }
-
-  iconPaths[0].style.display = isTorchOn ? 'none' : 'block';
-  iconPaths[1].style.display = isTorchOn ? 'block' : 'none';
-  el.setAttribute('aria-label', `Turn ${isTorchOn ? 'off' : 'on'} flash`);
-}
-
-function handleTorchButtonClick(evt) {
-  if (capturePhotoEl === null) {
-    return;
-  }
-
-  capturePhotoEl.torch = !capturePhotoEl.torch;
-
-  toggleTorchButtonStatus({
-    el: evt.currentTarget,
-    isTorchOn: capturePhotoEl.hasAttribute('torch')
-  });
-}
-
-async function handleCapturePhotoVideoPlay(evt) {
-  const trackCapabilities = evt.target.getTrackCapabilities();
-
-  if (trackCapabilities?.torch) {
-    torchButton?.removeAttribute('hidden');
-
-    if (capturePhotoEl?.hasAttribute('torch')) {
-      toggleTorchButtonStatus({ el: torchButton, isTorchOn: true });
-    }
-  }
-
-  const videoInputDevices = await CapturePhoto.getVideoInputDevices();
-
-  videoInputDevices.forEach((device, index) => {
-    const option = document.createElement('option');
-    option.value = device.deviceId;
-    option.textContent = device.label || `Camera ${index + 1}`;
-    cameraSelect.appendChild(option);
-  });
-
-  if (videoInputDevices.length > 1) {
-    cameraSelect?.removeAttribute('hidden');
-  }
-}
-
-function handleCameraSelectChange(evt) {
-  if (
-    capturePhotoEl === null ||
-    typeof capturePhotoEl.restartVideoStream !== 'function' ||
-    capturePhotoEl.hasAttribute('loading')
-  ) {
-    return;
-  }
-
-  const videoDeviceId = evt.target.value || undefined;
-  capturePhotoEl.restartVideoStream(videoDeviceId);
-}
-
-function handleCapturePhotoButtonClick() {
-  if (
-    capturePhotoEl === null ||
-    typeof capturePhotoEl.capture !== 'function' ||
-    capturePhotoEl.hasAttribute('loading')
-  ) {
-    return;
-  }
-
-  capturePhotoEl.capture();
-}
-
-function handleBeforeunload(evt) {
-  if (changesHaveOccurred()) {
+});
+document.addEventListener('paste', evt => {
+  const file = imageFrom(evt.clipboardData);
+  if (file) {
     evt.preventDefault();
-    evt.returnValue = true; // Included for legacy support, e.g. Chrome/Edge < 119
+    receive(file);
   }
+});
+
+/* ---------- Navigation ---------- */
+
+async function goHome() {
+  await closeEditor();
+  $('#editor').hidden = true;
+  $('#home').hidden = false;
+  await renderMine();
+  renderTemplates();
 }
 
-function changesHaveOccurred() {
-  let hasChanges = selectedImage !== null;
-
-  for (const v of Textbox.getAll().values()) {
-    if (!Textbox.hasDefaultValues(v.data)) {
-      hasChanges = true;
-      break;
-    }
+window.addEventListener('popstate', () => {
+  if (isEditing()) {
+    goHome();
   }
+});
 
-  return hasChanges;
+$('#back').addEventListener('click', () => history.back());
+$('#search').addEventListener('input', renderTemplates);
+
+/* ---------- Boot ---------- */
+
+if (location.hash) {
+  history.replaceState(null, '', location.pathname + location.search);
 }
+renderNew();
+renderTemplates();
+renderMine();
+restoreFonts().catch(console.error);
+navigator.storage?.persist?.().catch(() => {});
+fetchOnline()
+  .then(online => {
+    templates = merge(online);
+    renderTemplates();
+  })
+  .catch(() => {
+    // Offline or blocked: the built-in library is already on screen.
+  });
