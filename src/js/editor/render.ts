@@ -246,6 +246,27 @@ function placeOnCurve(ctx: CanvasRenderingContext2D, line: Line, baseline: numbe
   }
 }
 
+/**
+ * Where a hiding box hangs over the picture's edge its copy is part see-through, which would let the
+ * original show. Fill those parts with the average colour of the rest.
+ */
+export function makeOpaque(data: Uint8ClampedArray): void {
+  const sum = [0, 0, 0];
+  let weight = 0;
+  for (let p = 0; p < data.length; p += 4) {
+    const alpha = data[p + 3]!;
+    sum.forEach((_, c) => (sum[c]! += data[p + c]! * alpha));
+    weight += alpha;
+  }
+  for (let p = 0; p < data.length; p += 4) {
+    const alpha = data[p + 3]! / 255;
+    for (let c = 0; c < 3; c++) {
+      data[p + c] = data[p + c]! * alpha + (weight ? sum[c]! / weight : 0) * (1 - alpha);
+    }
+    data[p + 3] = 255;
+  }
+}
+
 /** Redraw what's already on the canvas under this box through a tiny copy, so the detail is really gone. */
 function drawCensor(ctx: CanvasRenderingContext2D, { w, h, mode, amount }: CensorLayer) {
   if (mode === 'bar') {
@@ -265,6 +286,9 @@ function drawCensor(ctx: CanvasRenderingContext2D, { w, h, mode, amount }: Censo
   sctx.setTransform(toSmall);
   sctx.imageSmoothingQuality = 'high';
   sctx.drawImage(ctx.canvas, 0, 0);
+  const copy = sctx.getImageData(0, 0, small.width, small.height);
+  makeOpaque(copy.data);
+  sctx.putImageData(copy, 0, 0);
   ctx.imageSmoothingEnabled = mode === 'blur';
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(small, -w / 2, -h / 2, w, h);

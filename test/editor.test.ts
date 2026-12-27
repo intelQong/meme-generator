@@ -6,6 +6,7 @@ import type { Measurer } from '../src/js/editor/text-layout.ts';
 import type { Doc, TextLayer } from '../src/js/editor/model.ts';
 import { applyLayout, LAYOUTS, reflow } from '../src/js/editor/layouts.ts';
 import { NO_EFFECTS, PRESETS, isPlain, processPixels } from '../src/js/editor/effects.ts';
+import { makeOpaque } from '../src/js/editor/render.ts';
 import { merge, search } from '../src/js/editor/templates.ts';
 
 // Stand-in canvas: every character is half the font size wide.
@@ -178,4 +179,13 @@ test('black and white removes color, blur evens out detail', () => {
   const blurred = pixels(60, 60);
   processPixels(blurred, 60, 60, { ...NO_EFFECTS, blur: 100 });
   assert.ok(range(blurred) < range(pixels(60, 60)) * 0.6);
+});
+
+test('a hiding box is never see-through, even hanging off the picture', () => {
+  const data = new Uint8ClampedArray([200, 100, 50, 255, 200, 100, 50, 128, 0, 0, 0, 0]);
+  makeOpaque(data);
+  assert.deepEqual([...data], [200, 100, 50, 255, 200, 100, 50, 255, 200, 100, 50, 255]);
+  const empty = new Uint8ClampedArray(8);
+  makeOpaque(empty);
+  assert.ok(empty[3] === 255 && empty[7] === 255);
 });
