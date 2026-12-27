@@ -4,7 +4,9 @@ import { characters, layoutText } from './text-layout.ts';
 import type { Line, Measurer } from './text-layout.ts';
 import { context2d } from '../ui.ts';
 import { cellRects, mainAsset, placeInCell } from './collage.ts';
+import { drawStrokes } from './drawing.ts';
 import { withEffects } from './effects.ts';
+import { findProp } from './props.ts';
 
 type GetAsset = (id: string) => HTMLImageElement | undefined;
 
@@ -103,6 +105,12 @@ function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer, getAsset: GetAss
     drawText(ctx, layer, scale);
   } else if (layer.type === 'censor') {
     drawCensor(ctx, layer);
+  } else if (layer.type === 'draw') {
+    drawStrokes(ctx, layer, scale);
+  } else if (layer.type === 'prop') {
+    ctx.scale(((layer.flip ? -1 : 1) * layer.w) / 100, layer.w / 100);
+    ctx.translate(-50, (-50 * layer.h) / layer.w);
+    findProp(layer.prop)?.draw(ctx);
   } else {
     const { w, h } = layer;
     ctx.beginPath();
@@ -137,10 +145,13 @@ const SHADOWS = {
 };
 
 function drawText(ctx: CanvasRenderingContext2D, layer: TextLayer, scale: number) {
-  if (!layer.text) {
+  if (!layer.text && !layer.bubble) {
     return;
   }
-  const { size, lines, lineHeight, height } = layoutText(ctx, layer);
+  const { size, lines, lineHeight, height, width } = layoutText(ctx, layer);
+  if (layer.bubble) {
+    drawBubble(ctx, layer, Math.max(width, size * 2.4) + size * 1.1, height + size * 0.8, size);
+  }
   const top = -height / 2;
   const left = (line: Line) => {
     if (layer.align === 'left') {
@@ -154,7 +165,7 @@ function drawText(ctx: CanvasRenderingContext2D, layer: TextLayer, scale: number
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  if (layer.bg && !layer.curve) {
+  if (layer.bg && !layer.curve && !layer.bubble) {
     ctx.fillStyle = layer.bg;
     ctx.beginPath();
     lines.forEach((line, i) => {
@@ -242,6 +253,79 @@ function drawText(ctx: CanvasRenderingContext2D, layer: TextLayer, scale: number
     paint(outline);
   }
   paint(body);
+}
+
+/** A comic bubble around the text. It follows the words, so typing more makes it bigger. */
+function drawBubble(ctx: CanvasRenderingContext2D, layer: TextLayer, w: number, h: number, size: number) {
+  if (layer.bubble === 'thought') {
+    // Clouds are rounder than boxes, so they need more room for the corners of the text.
+    w *= 1.2;
+    h *= 1.25;
+  }
+  const angle = ((layer.tail ?? 120) * Math.PI) / 180;
+  const [ux, uy] = [Math.cos(angle), Math.sin(angle)];
+  // Distance from the middle to the bubble's edge in the tail's direction.
+  const edge = 1 / Math.hypot(ux / (w / 2), uy / (h / 2));
+  const reach = edge + size * 1.1;
+  const line = Math.max(3, size * 0.09);
+  const fill = layer.bg || '#ffffff';
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#111111';
+  ctx.fillStyle = fill;
+
+  const body = () => {
+    ctx.beginPath();
+    if (layer.bubble === 'shout') {
+      const spikes = 16;
+      for (let i = 0; i < spikes * 2; i++) {
+        const a = angle + (i * Math.PI) / spikes;
+        const out = i === 0 ? reach / edge : i % 2 ? 1.02 : 1.3;
+        const x = Math.cos(a) * (w / 2) * out;
+        const y = Math.sin(a) * (h / 2) * out;
+        ctx.lineTo(i === 0 ? ux * reach : x, i === 0 ? uy * reach : y);
+      }
+      ctx.closePath();
+    } else if (layer.bubble === 'thought') {
+      const puffs = Math.max(8, Math.round((w + h) / (size * 1.15)));
+      for (let i = 0; i < puffs; i++) {
+        const a = (i * Math.PI * 2) / puffs;
+        const [x, y] = [Math.cos(a) * w * 0.44, Math.sin(a) * h * 0.4];
+        const r = Math.min(size * 0.75, h * 0.4);
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+    } else {
+      roundedRect(ctx, -w / 2, -h / 2, w, h, Math.min(size * 0.8, h / 2));
+      const half = Math.min(size * 0.4, w / 6, h / 4);
+      const inside = edge * 0.6;
+      // Same winding direction as the rounded box; the other way round would punch a hole where they overlap.
+      ctx.moveTo(ux * inside + uy * half, uy * inside - ux * half);
+      ctx.lineTo(ux * reach, uy * reach);
+      ctx.lineTo(ux * inside - uy * half, uy * inside + ux * half);
+      ctx.closePath();
+    }
+  };
+
+  // Outline first, then the fill on top, which hides the lines where the parts overlap.
+  body();
+  ctx.lineWidth = line * 2;
+  ctx.stroke();
+  ctx.fill();
+  if (layer.bubble === 'thought') {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w * 0.46, h * 0.44, 0, 0, Math.PI * 2);
+    ctx.fill();
+    [0.24, 0.14].forEach((r, i) => {
+      const at = edge + size * (0.85 + i * 0.5);
+      ctx.beginPath();
+      ctx.arc(ux * at, uy * at, size * r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fill();
+    });
+  }
+  ctx.restore();
 }
 
 function placeOnCurve(ctx: CanvasRenderingContext2D, line: Line, baseline: number, curve: number, glyphs: Glyph[]) {

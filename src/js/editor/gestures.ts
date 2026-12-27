@@ -12,6 +12,11 @@ export interface GestureHost {
   selected(): Layer | null;
   pick(point: Point): Layer | null;
   select(id: string | null): void;
+  /** While drawing, touches make lines instead of moving things. */
+  isDrawing(): boolean;
+  penDown(point: Point): void;
+  penMove(point: Point): void;
+  penUp(keep: boolean): void;
   /** The collage picture under a point, which also becomes the selected one. */
   pickCell(point: Point): Cell | null;
   cell(): Cell | null;
@@ -28,6 +33,7 @@ export interface GestureHost {
 type Drag = { mode: 'move' | 'scale' | 'width'; layer: Layer; point: Point };
 type Pinch = { mode: 'pinch'; layer: Layer; dist: number; angle: number; mid: Point };
 type CellDrag = { mode: 'pan'; cell: Cell; point: Point };
+type Drawing = { mode: 'draw' };
 type CellPinch = { mode: 'zoom'; cell: Cell; dist: number; mid: Point };
 
 const TAP_SLOP = 6; // px a finger may wander and still count as a tap
@@ -35,7 +41,7 @@ const TAP_SLOP = 6; // px a finger may wander and still count as a tap
 /** One finger moves, two fingers resize and turn, handles do the same for a mouse. */
 export function bindGestures(stage: HTMLElement, app: GestureHost): void {
   const pointers = new Map<number, Point>();
-  let start: Drag | Pinch | CellDrag | CellPinch | null = null;
+  let start: Drag | Pinch | CellDrag | CellPinch | Drawing | null = null;
   let travelled = false;
   let tappedSelected = false;
 
@@ -96,6 +102,20 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
     stage.setPointerCapture(evt.pointerId);
     pointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
 
+    if (app.isDrawing()) {
+      if (pointers.size === 2) {
+        // A second finger means it wasn't meant as a line.
+        app.penUp(false);
+        start = null;
+        return;
+      }
+      travelled = true;
+      tappedSelected = false;
+      start = { mode: 'draw' };
+      app.penDown(app.toDoc(evt.clientX, evt.clientY));
+      return;
+    }
+
     if (pointers.size === 2) {
       travelled = true;
       beginPinch();
@@ -142,6 +162,12 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
     pointer.x = evt.clientX;
     pointer.y = evt.clientY;
 
+    if (start?.mode === 'draw') {
+      // Fast fingers move further than one event reports; the browser keeps the steps in between.
+      const steps = evt.getCoalescedEvents?.() ?? [];
+      (steps.length ? steps : [evt]).forEach(step => app.penMove(app.toDoc(step.clientX, step.clientY)));
+      return;
+    }
     if (start?.mode === 'pan') {
       const to = app.toDoc(evt.clientX, evt.clientY);
       app.frameCell(start.cell, to.x - start.point.x, to.y - start.point.y, 1);
@@ -202,7 +228,9 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
       start = null;
       return;
     }
-    if (travelled) {
+    if (start?.mode === 'draw') {
+      app.penUp(true);
+    } else if (travelled && !app.isDrawing()) {
       app.finished();
     }
     start = null;

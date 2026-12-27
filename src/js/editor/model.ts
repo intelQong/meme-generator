@@ -12,6 +12,7 @@ export type TextArea = [number, number, number, number, 'k'?];
 export type LayoutId = 'classic' | 'caption' | 'post' | 'demotivational' | 'news' | 'quote' | 'free';
 export type Slot = number | 'name' | 'handle' | 'tag' | 'ticker';
 export type Shadow = 'none' | 'soft' | 'hard' | 'glow';
+export type Bubble = 'speech' | 'thought' | 'shout';
 export type Align = 'left' | 'center' | 'right';
 
 interface LayerBase {
@@ -57,6 +58,9 @@ export interface TextLayer extends LayerBase, TextStyle {
   align: Align;
   curve: number;
   sticker?: boolean;
+  bubble?: Bubble;
+  /** Direction the bubble's tail points, in degrees: 0 is right, 90 is down. */
+  tail?: number;
 }
 
 export interface ImageLayer extends LayerBase {
@@ -85,7 +89,33 @@ export interface CensorLayer extends LayerBase {
   amount: number;
 }
 
-export type Layer = TextLayer | ImageLayer | RectLayer | CensorLayer;
+/** A ready-made prop from props.ts. */
+export interface PropLayer extends LayerBase {
+  type: 'prop';
+  prop: string;
+  h: number;
+  flip: boolean;
+}
+
+export type Pen = 'pen' | 'highlight' | 'neon' | 'arrow' | 'oval';
+
+export interface Stroke {
+  pen: Pen;
+  color: string;
+  size: number;
+  /** x, y, x, y… Arrows and ovals have just a start and an end. */
+  points: number[];
+}
+
+export interface DrawLayer extends LayerBase {
+  type: 'draw';
+  h: number;
+  strokes: Stroke[];
+  /** Where and how wide the layer was when drawn; moving or resizing it leaves the points alone. */
+  origin: { x: number; y: number; w: number };
+}
+
+export type Layer = TextLayer | ImageLayer | RectLayer | CensorLayer | PropLayer | DrawLayer;
 
 export type FilterId =
   | 'none'
@@ -232,6 +262,28 @@ export const newCensor = (props: Pick<CensorLayer, 'x' | 'y' | 'w' | 'h'> & Part
   mode: 'pixel',
   amount: 50,
   ...props
+});
+
+export const newProp = (props: Pick<PropLayer, 'prop' | 'x' | 'y' | 'w' | 'h'> & Partial<PropLayer>): PropLayer => ({
+  type: 'prop',
+  id: uid('prop'),
+  rotate: 0,
+  opacity: 1,
+  flip: false,
+  ...props
+});
+
+export const newDrawing = (): DrawLayer => ({
+  type: 'draw',
+  id: uid('draw'),
+  x: 0,
+  y: 0,
+  w: 1,
+  h: 1,
+  rotate: 0,
+  opacity: 1,
+  strokes: [],
+  origin: { x: 0, y: 0, w: 1 }
 });
 
 /** The finished picture, including any padding added to reach a chosen shape (square, story…). */

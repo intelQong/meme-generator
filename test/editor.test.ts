@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { frame, History, newText } from '../src/js/editor/model.ts';
+import { frame, History, newDrawing, newText } from '../src/js/editor/model.ts';
 import { layoutText, parseHighlights } from '../src/js/editor/text-layout.ts';
 import type { Measurer } from '../src/js/editor/text-layout.ts';
 import type { Doc, TextLayer } from '../src/js/editor/model.ts';
@@ -8,6 +8,7 @@ import { applyLayout, LAYOUTS, reflow } from '../src/js/editor/layouts.ts';
 import { NO_EFFECTS, PRESETS, isPlain, processPixels } from '../src/js/editor/effects.ts';
 import { makeOpaque } from '../src/js/editor/render.ts';
 import { cellRects, COLLAGES, fillCells, layoutFor, newCell, placeInCell } from '../src/js/editor/collage.ts';
+import { extend, fitDrawing, isUntouched, toDrawing, touches } from '../src/js/editor/drawing.ts';
 import { merge, search } from '../src/js/editor/templates.ts';
 
 // Stand-in canvas: every character is half the font size wide.
@@ -225,4 +226,32 @@ test('a collage picture always covers its frame, however far it is dragged', () 
     assert.ok(at.x <= rect.x + 0.01 && at.y <= rect.y + 0.01);
     assert.ok(at.x + at.w >= rect.x + rect.w - 0.01 && at.y + at.h >= rect.y + rect.h - 0.01);
   }
+});
+
+test('a drawing can be erased by touch, even after it is moved, resized and turned', () => {
+  const layer = newDrawing();
+  layer.strokes.push({ pen: 'pen', color: '#f00', size: 10, points: [100, 100] });
+  for (let x = 110; x <= 300; x += 10) {
+    extend(layer.strokes[0]!, x, 100);
+  }
+  extend(layer.strokes[0]!, 300.5, 100); // too close to matter
+  assert.equal(layer.strokes[0]!.points.length, 42);
+  fitDrawing(layer);
+  assert.deepEqual([layer.x, layer.y, layer.w, layer.h], [200, 100, 210, 10]);
+  assert.ok(isUntouched(layer));
+
+  Object.assign(layer, { x: 500, y: 500, w: 420, h: 20, rotate: 90 });
+  assert.ok(!isUntouched(layer));
+  // The line's right end now points straight down, twice as far out.
+  const end = toDrawing(layer, 500, 700);
+  assert.ok(Math.abs(end.x - 300) < 0.01 && Math.abs(end.y - 100) < 0.01);
+  assert.ok(touches(layer.strokes[0]!, end.x, end.y, 2));
+  const beside = toDrawing(layer, 600, 700);
+  assert.ok(!touches(layer.strokes[0]!, beside.x, beside.y, 2));
+});
+
+test('a circle is erased by its line, not its empty middle', () => {
+  const oval = { pen: 'oval' as const, color: '#f00', size: 10, points: [0, 0, 200, 100] };
+  assert.ok(touches(oval, 200, 50, 2));
+  assert.ok(!touches(oval, 100, 50, 2));
 });

@@ -1,8 +1,12 @@
 import { $, closest, context2d, esc, icon, pickFile, pickFiles, toast } from '../ui.ts';
 import { storage } from '../utils/storage.ts';
 import { uid } from '../utils/uid.ts';
-import { frame, History, newCensor, newImage, newText } from './model.ts';
+import { frame, History, newCensor, newDrawing, newImage, newProp, newText } from './model.ts';
 import type {
+  Bubble,
+  DrawLayer,
+  Pen,
+  Stroke,
   Cell,
   CensorLayer,
   Collage,
@@ -18,6 +22,8 @@ import { hitTest, layerSize, render } from './render.ts';
 import { applyLayout, LAYOUTS, reflow } from './layouts.ts';
 import { cellRects, COLLAGES, fillCells, layoutFor, mainAsset, MAX_CELLS, newCell, placeInCell } from './collage.ts';
 import type { Rect } from './collage.ts';
+import { extend, fitDrawing, isShape, isUntouched, toDrawing, touches } from './drawing.ts';
+import { findProp, PROPS } from './props.ts';
 import { FONTS, loadFont } from './fonts.ts';
 import { isPlain, NO_EFFECTS, PRESETS, withEffects } from './effects.ts';
 import { LOOK_KEYS, LOOKS } from './looks.ts';
@@ -27,7 +33,7 @@ import { bindGestures } from './gestures.ts';
 import type { Point } from './gestures.ts';
 import { openExport } from './export.ts';
 
-type Tool = 'layout' | 'sticker' | 'effects' | 'size' | 'layers';
+type Tool = 'layout' | 'sticker' | 'draw' | 'effects' | 'size' | 'layers';
 type TextTab = 'looks' | 'font' | 'color' | 'edge' | 'shape';
 type Value = string | number | boolean;
 
@@ -42,6 +48,10 @@ let meme: Meme | null = null;
 let history: History<Doc> | null = null;
 let selectedId: string | null = null;
 let cellIndex: number | null = null;
+const pen: { kind: Pen | 'erase'; color: string; size: number } = { kind: 'pen', color: '#e3122f', size: 14 };
+let drawingId: string | null = null;
+let stroke: Stroke | null = null;
+let rubbedFrom: Point | null = null;
 let tool: Tool = 'layout';
 let textTab: TextTab = 'looks';
 let view = { scale: 1, left: 0, top: 0 };
@@ -321,6 +331,7 @@ function select(id: string | null, { focus = false } = {}) {
 
 function addLayer(layer: Layer, options?: { focus: boolean }) {
   doc().layers.push(layer);
+  loadFonts();
   changed();
   selectedId = null;
   select(layer.id, options);
@@ -349,6 +360,51 @@ function addSticker(emoji: string) {
 
 function addCensor(mode: CensorLayer['mode']) {
   addLayer(newCensor({ x: 500, y: doc().h / 2, w: 300, h: mode === 'bar' ? 80 : 200, mode }));
+}
+
+function addProp(id: string) {
+  const prop = findProp(id);
+  if (!prop) {
+    return;
+  }
+  const make = (x: number) =>
+    newProp({ prop: id, x, y: doc().h / 2, w: prop.size, h: (prop.size * prop.height) / 100 });
+  if (id === 'laser') {
+    // One for each eye.
+    doc().layers.push(make(390));
+    addLayer(make(610));
+  } else {
+    addLayer(make(500));
+  }
+}
+
+function addBubble(bubble: Bubble) {
+  const look = { font: 'Comic Neue', fill: '#111111', accent: '#e3122f', strokeWidth: 0 };
+  addLayer(newText({ ...look, bubble, x: 500, y: doc().h * 0.3, w: 420, size: 60 }), { focus: true });
+}
+
+/* ---------- Drawing ---------- */
+
+/** Lines go on one layer until the tool is closed or that layer is changed some other way. */
+function drawingLayer(): DrawLayer {
+  const open = doc().layers.at(-1);
+  if (open?.type === 'draw' && open.id === drawingId && isUntouched(open)) {
+    return open;
+  }
+  const layer = newDrawing();
+  drawingId = layer.id;
+  doc().layers.push(layer);
+  return layer;
+}
+
+function eraseAt({ x, y }: Point) {
+  for (const layer of doc().layers) {
+    if (layer.type === 'draw' && !layer.hidden && !layer.locked) {
+      const at = toDrawing(layer, x, y);
+      const kept = layer.strokes.filter(s => !touches(s, at.x, at.y, (pen.size / 2 + 8) / at.scale));
+      layer.strokes = kept;
+    }
+  }
 }
 
 export async function addImageLayer(file: File): Promise<void> {
@@ -617,6 +673,16 @@ const textTabs: Record<TextTab, (layer: TextLayer) => string> = {
     ${slider('size', 'Size', layer.size, 14, 400)}
     ${slider('curve', 'Curve', layer.curve, -100, 100)}
     ${slider('rotate', 'Tilt', layer.rotate, -180, 180)}
+    ${field(
+      'Bubble',
+      choice('bubble', layer.bubble ?? '', [
+        ['', 'None'],
+        ['speech', 'Speech'],
+        ['thought', 'Thought'],
+        ['shout', 'Shout']
+      ])
+    )}
+    ${layer.bubble ? slider('tail', 'Tail', layer.tail ?? 120, 0, 360) : ''}
     ${slider('lineHeight', 'Line gap', layer.lineHeight, 0.8, 2, 0.02)}
     ${slider('opacity', 'Opacity', layer.opacity, 0.1, 1, 0.05)}
     <div class="row">${choice('align', layer.align, [
@@ -670,9 +736,32 @@ const ASPECTS: [string, string, number][] = [
 const layerName = (layer: Layer) =>
   layer.type === 'text'
     ? layer.text || 'Empty text'
-    : { image: 'Picture', censor: 'Hidden area', rect: 'Layout shape' }[layer.type];
+    : {
+        image: 'Picture',
+        censor: 'Hidden area',
+        rect: 'Layout shape',
+        draw: 'Drawing',
+        prop: (layer.type === 'prop' && findProp(layer.prop)?.name) || 'Prop'
+      }[layer.type];
 
-const LAYER_ICONS = { text: 'text', image: 'image', censor: 'eyeoff', rect: 'layout' };
+const LAYER_ICONS = { text: 'text', image: 'image', censor: 'eyeoff', rect: 'layout', draw: 'pencil', prop: 'smile' };
+
+let propPictures: string[] | null = null;
+
+function propSamples(): string[] {
+  propPictures ??= PROPS.map(prop => {
+    const small = document.createElement('canvas');
+    small.width = 132;
+    small.height = 108;
+    const sctx = context2d(small);
+    const scale = Math.min(120 / 100, 96 / prop.height);
+    sctx.translate(66 - 50 * scale, 54 - (prop.height / 2) * scale);
+    sctx.scale(scale, scale);
+    prop.draw(sctx);
+    return small.toDataURL();
+  });
+  return propPictures;
+}
 
 const effects = () => doc().effects ?? NO_EFFECTS;
 
@@ -745,7 +834,26 @@ const tools: Record<Tool, () => string> = {
     }`,
   sticker: () => `
     <div class="row"><button class="soft" data-act="addImage">${icon('image')}Add your own picture</button></div>
+    ${field('Speech bubbles', `<div class="row"><button class="soft" data-bubble="speech">Speech</button><button class="soft" data-bubble="thought">Thought</button><button class="soft" data-bubble="shout">Shout</button></div>`)}
+    <div class="props">${propSamples()
+      .map(
+        (url, i) =>
+          `<button class="prop" data-prop="${PROPS[i]!.id}"><img src="${url}" alt=""><span>${PROPS[i]!.name}</span></button>`
+      )
+      .join('')}</div>
     <div class="stickers">${STICKERS.map(s => `<button data-sticker="${s}" aria-label="Add ${s}">${s}</button>`).join('')}</div>`,
+  draw: () => `
+    <div class="pens">${choice('pen', pen.kind, [
+      ['pen', 'Pen'],
+      ['highlight', 'Marker'],
+      ['neon', 'Neon'],
+      ['arrow', 'Arrow'],
+      ['oval', 'Circle'],
+      ['erase', 'Eraser']
+    ])}</div>
+    <p class="tip">${pen.kind === 'erase' ? 'Rub over a line to remove it.' : isShape(pen.kind) ? 'Drag on the picture from one end to the other.' : 'Draw on the picture with one finger.'}</p>
+    ${slider('pen.size', pen.kind === 'erase' ? 'Eraser size' : 'Thickness', pen.size, 3, 80)}
+    ${pen.kind === 'erase' ? '' : field('Color', swatches('pen.color', pen.color))}`,
   effects: () => {
     const fx = effects();
     const hide = field(
@@ -824,6 +932,7 @@ function renderPanel() {
           ['layout', 'layout', 'Layout'],
           ['text', 'text', 'Text'],
           ['sticker', 'smile', 'Stickers'],
+          ['draw', 'pencil', 'Draw'],
           ['effects', 'wand', 'Effects'],
           ['size', 'crop', 'Size'],
           ['layers', 'layers', 'Layers']
@@ -842,7 +951,8 @@ function renderPanel() {
       ${layerActions(layer)}
       ${slider('rotate', 'Tilt', layer.rotate, -180, 180)}
       ${layer.type === 'censor' ? '' : slider('opacity', 'Opacity', layer.opacity, 0.1, 1, 0.05)}
-      ${layer.type === 'image' ? slider('radius', 'Corners', layer.radius, 0, 1, 0.05) + `<div class="row"><button class="soft" data-act="flip">${icon('flip')}Flip</button></div>` : ''}
+      ${layer.type === 'image' ? slider('radius', 'Corners', layer.radius, 0, 1, 0.05) : ''}
+      ${layer.type === 'image' || layer.type === 'prop' ? `<div class="row"><button class="soft" data-act="flip">${icon('flip')}Flip</button></div>` : ''}
       ${layer.type === 'rect' ? field('Fill', swatches('fill', layer.fill?.startsWith('#') ? layer.fill : '')) : ''}`;
   } else if (picture) {
     panel.innerHTML = cellControls(picture);
@@ -867,6 +977,8 @@ function setValue(key: string, value: Value) {
     assign(doc(), key.slice(4), value);
   } else if (key.startsWith('collage.')) {
     assign(doc().collage ?? {}, key.slice(8), value);
+  } else if (key.startsWith('pen.')) {
+    assign(pen, key.slice(4), value);
   } else if (key.startsWith('cell.')) {
     assign(cell() ?? {}, key.slice(5), value);
   } else if (key.startsWith('fx.')) {
@@ -914,7 +1026,7 @@ const acts: Record<string, () => void> = {
   },
   flip: () => {
     const layer = selected();
-    if (layer?.type === 'image') {
+    if (layer?.type === 'image' || layer?.type === 'prop') {
       layer.flip = !layer.flip;
       changed();
     }
@@ -998,6 +1110,7 @@ $('#dock').addEventListener('click', evt => {
     addText();
   } else if (d.tool) {
     tool = d.tool as Tool;
+    drawingId = null;
     renderPanel();
   } else if (d.tab) {
     textTab = d.tab as TextTab;
@@ -1021,6 +1134,9 @@ $('#dock').addEventListener('click', evt => {
   } else if (d.color) {
     setValue(d.color, d.value ?? '');
     changed();
+    renderPanel();
+  } else if (d.choice === 'pen') {
+    pen.kind = d.value as Pen | 'erase';
     renderPanel();
   } else if (d.choice) {
     setValue(d.choice, d.choice === 'caps' ? d.value === 'true' : (d.value ?? ''));
@@ -1046,6 +1162,10 @@ $('#dock').addEventListener('click', evt => {
     renderPanel();
   } else if (d.censor) {
     addCensor(d.censor as CensorLayer['mode']);
+  } else if (d.prop) {
+    addProp(d.prop);
+  } else if (d.bubble) {
+    addBubble(d.bubble as Bubble);
   } else if (d.sticker) {
     addSticker(d.sticker);
   } else if (d.layout) {
@@ -1110,6 +1230,49 @@ bindGestures(stage, {
     return hit ?? null;
   },
   select,
+  isDrawing: () => tool === 'draw' && !selected() && !cell(),
+  penDown({ x, y }) {
+    if (pen.kind === 'erase') {
+      rubbedFrom = { x, y };
+      eraseAt(rubbedFrom);
+    } else {
+      stroke = { pen: pen.kind, color: pen.color, size: pen.size, points: isShape(pen.kind) ? [x, y, x, y] : [x, y] };
+      const layer = drawingLayer();
+      layer.strokes.push(stroke);
+      fitDrawing(layer);
+    }
+    draw();
+  },
+  penMove(point) {
+    if (pen.kind === 'erase') {
+      // Fill in between touch reports, or a fast rub would jump over lines.
+      const from = rubbedFrom ?? point;
+      const steps = Math.max(1, Math.ceil(Math.hypot(point.x - from.x, point.y - from.y) / 10));
+      for (let i = 1; i <= steps; i++) {
+        eraseAt({ x: from.x + ((point.x - from.x) * i) / steps, y: from.y + ((point.y - from.y) * i) / steps });
+      }
+      rubbedFrom = point;
+    } else if (stroke) {
+      extend(stroke, point.x, point.y);
+      fitDrawing(drawingLayer());
+    }
+    draw();
+  },
+  penUp(keep) {
+    const layers = doc().layers;
+    const layer = layers.at(-1);
+    const [x0, y0, x1, y1] = stroke?.points ?? [];
+    const tooSmall = stroke && isShape(stroke.pen) && Math.hypot(x1! - x0!, y1! - y0!) < 12;
+    if (stroke && layer?.type === 'draw' && (!keep || tooSmall)) {
+      layer.strokes.pop();
+      if (layer.strokes.length) {
+        fitDrawing(layer);
+      }
+    }
+    stroke = null;
+    doc().layers = layers.filter(l => l.type !== 'draw' || l.strokes.length);
+    changed();
+  },
   cell,
   pickCell(point) {
     const index = cellRects(doc()).findIndex(
@@ -1249,6 +1412,7 @@ export function openEditor(next: Meme): void {
   history = new History(meme.doc);
   selectedId = null;
   cellIndex = null;
+  drawingId = null;
   tool = 'layout';
   textTab = 'looks';
   guides = { x: false, y: false };
