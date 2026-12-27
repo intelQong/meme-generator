@@ -1,4 +1,4 @@
-import { $, closest, context2d, esc, icon, imageFrom, pickFile, toast, toBlob } from './ui.ts';
+import { $, closest, context2d, esc, icon, imageFrom, pickFile, pickFiles, toast, toBlob } from './ui.ts';
 import { storage } from './utils/storage.ts';
 import { uid } from './utils/uid.ts';
 import { addAsset, deleteMeme, listMemes, openMeme, restoreFonts } from './editor/store.ts';
@@ -7,7 +7,7 @@ import type { SavedMeme } from './editor/store.ts';
 import type { Template } from './editor/templates-data.ts';
 import type { Doc, TextArea } from './editor/model.ts';
 import { applyLayout } from './editor/layouts.ts';
-import { addImageLayer, closeEditor, isEditing, openEditor } from './editor/editor.ts';
+import { addImageLayer, closeEditor, isEditing, makeCollage, openEditor, readPictures } from './editor/editor.ts';
 
 let templates = merge([]);
 let filter = 'all';
@@ -216,6 +216,23 @@ const starters: Record<string, () => void> = {
       }
     } else {
       openCamera();
+    }
+  },
+  async collage() {
+    const files = await pickFiles('image/*', { multiple: true });
+    if (!files.length) {
+      return;
+    }
+    document.body.classList.add('busy');
+    const pictures = await readPictures(files);
+    document.body.classList.remove('busy');
+    if (pictures.length) {
+      const doc = newDoc({ ratio: 1 });
+      makeCollage(
+        doc,
+        pictures.map(p => p.id)
+      );
+      edit(doc, 'Collage');
     }
   },
   blank() {

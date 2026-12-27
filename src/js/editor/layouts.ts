@@ -207,7 +207,7 @@ export function applyLayout(doc: Doc, id: LayoutId): Doc {
   if (!layout) {
     throw new Error(`Unknown layout ${id}`);
   }
-  const built = layout.build(doc.ratio, id === 'classic' ? doc.boxes : null);
+  const built = layout.build(doc.ratio, id === 'classic' && !doc.collage ? doc.boxes : null);
   const old = doc.photo;
   const k = built.photo.w / old.w;
 

@@ -46,12 +46,19 @@ export function toast(message: string, action?: { label: string; run: () => void
   timer = setTimeout(() => (el.hidden = true), action ? 6000 : 3500);
 }
 
+export const pickFile = async (accept: string, capture?: string): Promise<File | null> =>
+  (await pickFiles(accept, { capture }))[0] ?? null;
+
 /** Open the system picker. On a phone it offers the photo library, the camera and files. */
-export function pickFile(accept: string, capture?: string): Promise<File | null> {
+export function pickFiles(
+  accept: string,
+  { capture, multiple = false }: { capture?: string; multiple?: boolean } = {}
+): Promise<File[]> {
   return new Promise(resolve => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.multiple = multiple;
     if (capture) {
       input.capture = capture;
     }
@@ -59,11 +66,11 @@ export function pickFile(accept: string, capture?: string): Promise<File | null>
     // Safari drops the event if the input isn't in the page.
     document.body.append(input);
     input.onchange = () => {
-      resolve(input.files?.[0] ?? null);
+      resolve([...(input.files ?? [])]);
       input.remove();
     };
     input.oncancel = () => {
-      resolve(null);
+      resolve([]);
       input.remove();
     };
     input.click();

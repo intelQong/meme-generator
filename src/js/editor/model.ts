@@ -123,6 +123,28 @@ export interface Photo {
   h: number;
 }
 
+/** One picture in a collage. */
+export interface Cell {
+  asset: string | null;
+  /** 1 just covers the frame. */
+  zoom: number;
+  /** The point of the picture (0 to 1) shown at the middle of the frame. */
+  cx: number;
+  cy: number;
+}
+
+export interface Collage {
+  layout: string;
+  gap: number;
+  border: number;
+  /** 0 to 1: square corners to fully round. */
+  radius: number;
+  color: string;
+  cells: Cell[];
+  /** The single picture's shape, for turning the collage off again. */
+  photoRatio: number;
+}
+
 export interface Doc {
   v: 1;
   layout: LayoutId;
@@ -140,6 +162,8 @@ export interface Doc {
   photo: Photo;
   /** Missing on memes saved before effects existed. */
   effects?: Effects;
+  /** Replaces the single picture when present. */
+  collage?: Collage;
   layers: Layer[];
 }
 

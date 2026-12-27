@@ -1,6 +1,7 @@
 import { uid } from '../utils/uid.ts';
 import { context2d, toBlob } from '../ui.ts';
 import { addFont } from './fonts.ts';
+import { collageAssets } from './collage.ts';
 import type { Doc, Meme } from './model.ts';
 
 export interface SavedMeme extends Meme {
@@ -17,6 +18,7 @@ interface StoredAsset {
 
 type StoreName = 'memes' | 'assets' | 'fonts';
 
+export const COLLAGE_SIDE = 2048; // Nine full-size photos at once would run a phone out of memory.
 const MAX_SIDE = 4096; // iPhones refuse canvases above roughly 16 megapixels.
 
 let opening: Promise<IDBDatabase> | null = null;
@@ -72,16 +74,16 @@ async function decode(blob: Blob) {
   }
 }
 
-export async function addAsset(blob: Blob) {
+export async function addAsset(blob: Blob, maxSide = MAX_SIDE) {
   let image = await decode(blob);
   const longest = Math.max(image.naturalWidth, image.naturalHeight);
   if (!longest) {
     throw new Error('Picture has no size');
   }
-  if (longest > MAX_SIDE) {
+  if (longest > maxSide) {
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round((image.naturalWidth * MAX_SIDE) / longest);
-    canvas.height = Math.round((image.naturalHeight * MAX_SIDE) / longest);
+    canvas.width = Math.round((image.naturalWidth * maxSide) / longest);
+    canvas.height = Math.round((image.naturalHeight * maxSide) / longest);
     context2d(canvas).drawImage(image, 0, 0, canvas.width, canvas.height);
     const smaller = await toBlob(canvas, blob.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.92);
     if (!smaller) {
@@ -97,7 +99,9 @@ export async function addAsset(blob: Blob) {
 }
 
 export const assetIds = (doc: Doc): string[] =>
-  [doc.photo.asset, ...doc.layers.map(l => (l.type === 'image' ? l.asset : null))].filter(id => id !== null);
+  [doc.photo.asset, ...collageAssets(doc), ...doc.layers.map(l => (l.type === 'image' ? l.asset : null))].filter(
+    id => id !== null
+  );
 
 export async function saveMeme(record: SavedMeme): Promise<void> {
   const fresh = assetIds(record.doc).flatMap(id => {

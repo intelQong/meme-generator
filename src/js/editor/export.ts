@@ -2,6 +2,7 @@ import { $, context2d, toast, toBlob } from '../ui.ts';
 import { frame } from './model.ts';
 import type { Doc, Meme } from './model.ts';
 import { render } from './render.ts';
+import { cellRects, placeInCell } from './collage.ts';
 import { getAsset } from './store.ts';
 import { loadFont } from './fonts.ts';
 
@@ -20,11 +21,25 @@ const copy = $<HTMLButtonElement>('#copy');
 const MAX_PIXELS = 16000000; // iPhone canvas limit is 16,777,216
 const MIN_WIDTH = 1080;
 
+/** Real pixels per document unit in the sharpest picture used. */
+function nativeScale(doc: Doc): number {
+  if (!doc.collage) {
+    const image = doc.photo.asset ? getAsset(doc.photo.asset) : undefined;
+    return image ? image.naturalWidth / doc.photo.w : 0;
+  }
+  const { cells } = doc.collage;
+  const scales = cellRects(doc).map((rect, i) => {
+    const cell = cells[i];
+    const image = cell?.asset ? getAsset(cell.asset) : undefined;
+    return cell && image ? image.naturalWidth / placeInCell(cell, rect, image.naturalWidth, image.naturalHeight).w : 0;
+  });
+  return Math.max(0, ...scales);
+}
+
 /** Full resolution: match the original picture's pixels, never below 1080 wide, never above what a phone can handle. */
 
-export function exportScale(doc: Doc, naturalWidth?: number): number {
+export function exportScale(doc: Doc, native: number): number {
   const { w, h } = frame(doc);
-  const native = naturalWidth ? naturalWidth / doc.photo.w : 0;
   return Math.min(Math.max(native, MIN_WIDTH / w), Math.sqrt(MAX_PIXELS / (w * h)), 4096 / Math.max(w, h));
 }
 
@@ -44,7 +59,7 @@ async function prepare() {
 
   await Promise.all(doc.layers.map(l => (l.type === 'text' ? loadFont(l.font) : null)));
   const { w, h } = frame(doc);
-  const scale = exportScale(doc, (doc.photo.asset ? getAsset(doc.photo.asset) : undefined)?.naturalWidth);
+  const scale = exportScale(doc, nativeScale(doc));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);

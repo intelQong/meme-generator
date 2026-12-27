@@ -1,4 +1,4 @@
-import type { Layer } from './model.ts';
+import type { Cell, Layer } from './model.ts';
 import { closest } from '../ui.ts';
 
 export interface Point {
@@ -12,6 +12,12 @@ export interface GestureHost {
   selected(): Layer | null;
   pick(point: Point): Layer | null;
   select(id: string | null): void;
+  /** The collage picture under a point, which also becomes the selected one. */
+  pickCell(point: Point): Cell | null;
+  cell(): Cell | null;
+  /** Show a different part of the selected collage picture. */
+  frameCell(from: Cell, dx: number, dy: number, zoom: number): void;
+  tapCell(): void;
   edit(): void;
   snap(layer: Layer): void;
   moved(): void;
@@ -21,13 +27,15 @@ export interface GestureHost {
 
 type Drag = { mode: 'move' | 'scale' | 'width'; layer: Layer; point: Point };
 type Pinch = { mode: 'pinch'; layer: Layer; dist: number; angle: number; mid: Point };
+type CellDrag = { mode: 'pan'; cell: Cell; point: Point };
+type CellPinch = { mode: 'zoom'; cell: Cell; dist: number; mid: Point };
 
 const TAP_SLOP = 6; // px a finger may wander and still count as a tap
 
 /** One finger moves, two fingers resize and turn, handles do the same for a mouse. */
 export function bindGestures(stage: HTMLElement, app: GestureHost): void {
   const pointers = new Map<number, Point>();
-  let start: Drag | Pinch | null = null;
+  let start: Drag | Pinch | CellDrag | CellPinch | null = null;
   let travelled = false;
   let tappedSelected = false;
 
@@ -54,6 +62,16 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
   const beginPinch = () => {
     const layer = app.selected();
     const [a, b] = [...pointers.values()];
+    const cell = app.cell();
+    if (!layer && cell?.asset && a && b) {
+      start = {
+        mode: 'zoom',
+        cell: { ...cell },
+        dist: Math.hypot(b.x - a.x, b.y - a.y) || 1,
+        mid: app.toDoc((a.x + b.x) / 2, (a.y + b.y) / 2)
+      };
+      return;
+    }
     if (!layer || layer.locked || !a || !b) {
       start = null;
       return;
@@ -96,8 +114,20 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
 
     const hit = app.pick(point);
     tappedSelected = !!hit && hit.id === current?.id;
-    app.select(hit?.id ?? null);
-    start = hit && { mode: 'move', layer: snapshot(hit), point };
+    if (hit) {
+      app.select(hit.id);
+      start = { mode: 'move', layer: snapshot(hit), point };
+      return;
+    }
+    const before = app.cell();
+    const cell = app.pickCell(point);
+    tappedSelected = !!cell && (cell === before || !cell.asset);
+    if (cell) {
+      start = cell.asset ? { mode: 'pan', cell: { ...cell }, point } : null;
+      return;
+    }
+    app.select(null);
+    start = null;
   });
 
   stage.addEventListener('pointermove', evt => {
@@ -111,6 +141,23 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
     travelled = true;
     pointer.x = evt.clientX;
     pointer.y = evt.clientY;
+
+    if (start?.mode === 'pan') {
+      const to = app.toDoc(evt.clientX, evt.clientY);
+      app.frameCell(start.cell, to.x - start.point.x, to.y - start.point.y, 1);
+      app.moved();
+      return;
+    }
+    if (start?.mode === 'zoom') {
+      const [a, b] = [...pointers.values()];
+      if (a && b) {
+        const mid = app.toDoc((a.x + b.x) / 2, (a.y + b.y) / 2);
+        const zoom = Math.hypot(b.x - a.x, b.y - a.y) / start.dist;
+        app.frameCell(start.cell, mid.x - start.mid.x, mid.y - start.mid.y, zoom);
+        app.moved();
+      }
+      return;
+    }
 
     const layer = app.selected();
     if (!start || !layer) {
@@ -170,6 +217,9 @@ export function bindGestures(stage: HTMLElement, app: GestureHost): void {
       return;
     }
     const layer = app.selected();
+    if (!travelled && !layer && tappedSelected && app.cell()) {
+      app.tapCell();
+    }
     if (!travelled && layer?.type === 'text' && !layer.sticker && (tappedSelected || !layer.text)) {
       app.edit();
     }

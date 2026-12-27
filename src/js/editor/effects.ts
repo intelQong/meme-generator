@@ -243,6 +243,12 @@ const cache = new Map<string, HTMLCanvasElement>();
 const imageIds = new WeakMap<HTMLImageElement, number>();
 let nextId = 0;
 
+function idOf(image: HTMLImageElement): number {
+  const id = imageIds.get(image) ?? nextId++;
+  imageIds.set(image, id);
+  return id;
+}
+
 /**
  * The picture with its effects, about as large as it will be drawn (`width` in real pixels).
  * Without effects that is the picture itself, or a smaller copy when it is far bigger than needed.
@@ -271,10 +277,7 @@ export function withEffects(
     side = Math.min(longest, Math.round(900 - 5 * fx.fry));
   }
 
-  if (!imageIds.has(image)) {
-    imageIds.set(image, nextId++);
-  }
-  const key = `${imageIds.get(image)}:${side}:${JSON.stringify(fx)}`;
+  const key = `${idOf(image)}:${side}:${JSON.stringify(fx)}`;
   const ready = cache.get(key);
   if (ready) {
     return ready;
@@ -292,19 +295,21 @@ export function withEffects(
 
   if (side <= KEEP_UP_TO) {
     cache.set(key, canvas);
-    if (cache.size > 4) {
+    if (cache.size > 12) {
       cache.delete(cache.keys().next().value!);
     }
   }
   return canvas;
 }
 
-/** The last preview-sized copy: shrinking a big photo is the slow part, and a slider needs it on every step. */
-let lastShrunk: { image: HTMLImageElement; side: number; pixelate: number; data: ImageData } | null = null;
+/** Preview-sized copies: shrinking a big photo is the slow part, and a slider needs it on every step. */
+const shrunkCopies = new Map<string, ImageData>();
 
 function shrunk(image: HTMLImageElement, side: number, pixelate: number): ImageData {
-  if (lastShrunk?.image === image && lastShrunk.side === side && lastShrunk.pixelate === pixelate) {
-    return lastShrunk.data;
+  const key = `${idOf(image)}:${side}:${pixelate}`;
+  const ready = shrunkCopies.get(key);
+  if (ready) {
+    return ready;
   }
   const { naturalWidth: iw, naturalHeight: ih } = image;
   const longest = Math.max(iw, ih);
@@ -320,7 +325,10 @@ function shrunk(image: HTMLImageElement, side: number, pixelate: number): ImageD
   }
   const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
   if (side <= KEEP_UP_TO) {
-    lastShrunk = { image, side, pixelate, data };
+    shrunkCopies.set(key, data);
+    if (shrunkCopies.size > 9) {
+      shrunkCopies.delete(shrunkCopies.keys().next().value!);
+    }
   }
   return data;
 }

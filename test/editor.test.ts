@@ -7,6 +7,7 @@ import type { Doc, TextLayer } from '../src/js/editor/model.ts';
 import { applyLayout, LAYOUTS, reflow } from '../src/js/editor/layouts.ts';
 import { NO_EFFECTS, PRESETS, isPlain, processPixels } from '../src/js/editor/effects.ts';
 import { makeOpaque } from '../src/js/editor/render.ts';
+import { cellRects, COLLAGES, fillCells, layoutFor, newCell, placeInCell } from '../src/js/editor/collage.ts';
 import { merge, search } from '../src/js/editor/templates.ts';
 
 // Stand-in canvas: every character is half the font size wide.
@@ -188,4 +189,40 @@ test('a hiding box is never see-through, even hanging off the picture', () => {
   const empty = new Uint8ClampedArray(8);
   makeOpaque(empty);
   assert.ok(empty[3] === 255 && empty[7] === 255);
+});
+
+test('every collage arrangement tiles the picture exactly, with no overlap', () => {
+  const doc = makeDoc();
+  for (const { id, cells } of COLLAGES) {
+    doc.collage = { layout: id, gap: 0, border: 0, radius: 0, color: '#fff', cells: [], photoRatio: 1 };
+    fillCells(doc.collage);
+    assert.equal(doc.collage.cells.length, cells.length);
+    const rects = cellRects(doc);
+    const area = rects.reduce((sum, r) => sum + r.w * r.h, 0);
+    assert.ok(Math.abs(area - 1000 * 750) < 1, id);
+    rects.forEach((a, i) =>
+      rects.slice(i + 1).forEach(b => {
+        const apart =
+          a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01;
+        assert.ok(apart, id);
+      })
+    );
+  }
+  for (let n = 1; n <= 9; n++) {
+    assert.ok((COLLAGES.find(l => l.id === layoutFor(n))?.cells.length ?? 0) >= n);
+  }
+});
+
+test('a collage picture always covers its frame, however far it is dragged', () => {
+  const rect = { x: 10, y: 20, w: 300, h: 200 };
+  for (const [cx, cy, zoom] of [
+    [0, 0, 1],
+    [1, 1, 3],
+    [-5, 9, 1.5],
+    [0.5, 0.5, 0.2]
+  ] as const) {
+    const at = placeInCell({ ...newCell('a'), cx, cy, zoom }, rect, 400, 900);
+    assert.ok(at.x <= rect.x + 0.01 && at.y <= rect.y + 0.01);
+    assert.ok(at.x + at.w >= rect.x + rect.w - 0.01 && at.y + at.h >= rect.y + rect.h - 0.01);
+  }
 });

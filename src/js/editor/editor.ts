@@ -1,15 +1,28 @@
-import { $, closest, context2d, esc, icon, pickFile, toast } from '../ui.ts';
+import { $, closest, context2d, esc, icon, pickFile, pickFiles, toast } from '../ui.ts';
 import { storage } from '../utils/storage.ts';
 import { uid } from '../utils/uid.ts';
 import { frame, History, newCensor, newImage, newText } from './model.ts';
-import type { CensorLayer, Doc, FilterId, Layer, LayoutId, Meme, TextLayer, TextStyle } from './model.ts';
+import type {
+  Cell,
+  CensorLayer,
+  Collage,
+  Doc,
+  FilterId,
+  Layer,
+  LayoutId,
+  Meme,
+  TextLayer,
+  TextStyle
+} from './model.ts';
 import { hitTest, layerSize, render } from './render.ts';
 import { applyLayout, LAYOUTS, reflow } from './layouts.ts';
+import { cellRects, COLLAGES, fillCells, layoutFor, mainAsset, MAX_CELLS, newCell, placeInCell } from './collage.ts';
+import type { Rect } from './collage.ts';
 import { FONTS, loadFont } from './fonts.ts';
 import { isPlain, NO_EFFECTS, PRESETS, withEffects } from './effects.ts';
 import { LOOK_KEYS, LOOKS } from './looks.ts';
 import type { Look } from './looks.ts';
-import { addAsset, getAsset, saveMeme, uploadFont, userFonts } from './store.ts';
+import { addAsset, COLLAGE_SIDE, getAsset, saveMeme, uploadFont, userFonts } from './store.ts';
 import { bindGestures } from './gestures.ts';
 import type { Point } from './gestures.ts';
 import { openExport } from './export.ts';
@@ -28,6 +41,7 @@ const textInput = $<HTMLTextAreaElement>('#textInput');
 let meme: Meme | null = null;
 let history: History<Doc> | null = null;
 let selectedId: string | null = null;
+let cellIndex: number | null = null;
 let tool: Tool = 'layout';
 let textTab: TextTab = 'looks';
 let view = { scale: 1, left: 0, top: 0 };
@@ -47,6 +61,8 @@ const selectedText = (): TextLayer | null => {
   const layer = selected();
   return layer?.type === 'text' ? layer : null;
 };
+const cell = (): Cell | null => (cellIndex === null ? null : (meme?.doc.collage?.cells[cellIndex] ?? null));
+const cellRect = (): Rect | null => (cellIndex === null ? null : (cellRects(doc())[cellIndex] ?? null));
 const ownLooks = (): Look[] => storage.get<Look[]>('looks') ?? [];
 
 /* ---------- Drawing ---------- */
@@ -93,6 +109,11 @@ function paint() {
 /** Empty text spots and snap lines: on screen only, never in the exported picture. */
 function drawHints(scale: number, ox: number, oy: number) {
   ctx.setTransform(scale, 0, 0, scale, ox * scale, oy * scale);
+  cellRects(doc()).forEach((rect, i) => {
+    if (!doc().collage?.cells[i]?.asset) {
+      drawEmptyCell(rect);
+    }
+  });
   for (const layer of doc().layers) {
     if (layer.type === 'text' && !layer.text && !layer.hidden) {
       const h = layer.maxH || layer.size * 1.3;
@@ -136,6 +157,21 @@ function drawHints(scale: number, ox: number, oy: number) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
+function drawEmptyCell({ x, y, w, h }: Rect) {
+  const arm = Math.min(w, h, 260) * 0.13;
+  ctx.fillStyle = '#dbe3f1';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#0a49b8';
+  ctx.lineWidth = Math.max(4, arm * 0.28);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x + w / 2 - arm, y + h / 2);
+  ctx.lineTo(x + w / 2 + arm, y + h / 2);
+  ctx.moveTo(x + w / 2, y + h / 2 - arm);
+  ctx.lineTo(x + w / 2, y + h / 2 + arm);
+  ctx.stroke();
+}
+
 function boundsOf(layer: Layer) {
   const size = layerSize(ctx, layer);
   if (layer.type === 'text' && !layer.text) {
@@ -146,6 +182,17 @@ function boundsOf(layer: Layer) {
 
 function placeSelection() {
   const layer = selected();
+  const frameOfCell = layer ? null : cellRect();
+  if (frameOfCell) {
+    const { x, y, w, h } = frameOfCell;
+    box.hidden = false;
+    box.classList.remove('is-locked');
+    box.style.width = `${w * view.scale}px`;
+    box.style.height = `${h * view.scale}px`;
+    box.style.transform = `translate(${view.left + x * view.scale}px, ${view.top + y * view.scale}px)`;
+    box.querySelectorAll<HTMLElement>('[data-handle]').forEach(handle => (handle.hidden = true));
+    return;
+  }
   box.hidden = !layer || !!layer.hidden;
   if (!layer || layer.hidden) {
     return;
@@ -186,6 +233,9 @@ function travel(direction: 'undo' | 'redo') {
   meme.doc = next;
   if (!selected()) {
     selectedId = null;
+  }
+  if (!cell()) {
+    cellIndex = null;
   }
   scheduleSave();
   updateBar();
@@ -257,8 +307,9 @@ async function saveAsTemplate() {
 /* ---------- Selection and layers ---------- */
 
 function select(id: string | null, { focus = false } = {}) {
-  const same = id === selectedId;
+  const same = id === selectedId && cellIndex === null;
   selectedId = id;
+  cellIndex = null;
   if (!same) {
     renderPanel();
   }
@@ -301,6 +352,10 @@ function addCensor(mode: CensorLayer['mode']) {
 }
 
 export async function addImageLayer(file: File): Promise<void> {
+  if (cellIndex !== null) {
+    await fillFrom(cellIndex, [file]);
+    return;
+  }
   try {
     const { id, ratio } = await addAsset(file);
     const w = Math.min(460, (doc().h * 0.6) / ratio);
@@ -326,6 +381,106 @@ async function changePhoto() {
   } catch (err) {
     console.error(err);
     toast("That file couldn't be opened as a picture. Try a JPG, PNG or WebP.");
+  }
+}
+
+/* ---------- Collage ---------- */
+
+/** Read pictures one at a time: decoding several big photos at once can crash a phone browser. */
+export async function readPictures(files: File[]): Promise<{ id: string; ratio: number }[]> {
+  const pictures = [];
+  let failed = 0;
+  for (const file of files.slice(0, MAX_CELLS)) {
+    try {
+      pictures.push(await addAsset(file, COLLAGE_SIDE));
+    } catch (err) {
+      console.error(err);
+      failed++;
+    }
+  }
+  if (failed) {
+    toast(failed === 1 ? "One picture couldn't be opened." : `${failed} pictures couldn't be opened.`);
+  } else if (files.length > MAX_CELLS) {
+    toast(`A collage holds ${MAX_CELLS} pictures, so the rest were left out.`);
+  }
+  return pictures;
+}
+
+/** Turn a meme into a collage of these pictures. */
+export function makeCollage(target: Doc, assets: string[]): void {
+  const collage: Collage = {
+    layout: layoutFor(Math.max(2, assets.length)),
+    gap: 12,
+    border: 12,
+    radius: 0,
+    color: '#ffffff',
+    cells: assets.map(asset => newCell(asset)),
+    photoRatio: target.ratio
+  };
+  fillCells(collage);
+  target.collage = collage;
+  target.ratio = 1;
+  const typed = target.layers.some(l => l.type === 'text' && l.text);
+  // Empty caption spots would sit on top of the frames and catch every tap.
+  applyLayout(target, typed ? target.layout : 'free');
+}
+
+function endCollage() {
+  const { collage } = doc();
+  if (!collage) {
+    return;
+  }
+  const asset = doc().photo.asset ?? mainAsset(doc());
+  const image = asset ? getAsset(asset) : undefined;
+  doc().ratio = image ? image.naturalHeight / image.naturalWidth : collage.photoRatio;
+  doc().photo.asset = asset;
+  doc().collage = undefined;
+  cellIndex = null;
+  applyLayout(doc(), doc().layout);
+  changed();
+  renderPanel();
+}
+
+/** Fill the chosen frame, then any empty ones, with newly picked pictures. */
+async function fillFrom(index: number, files: File[]) {
+  const pictures = await readPictures(files);
+  const collage = meme?.doc.collage;
+  if (!collage || !pictures.length) {
+    return;
+  }
+  const visible = cellRects(doc()).map((_, i) => i);
+  const targets = [index, ...visible.filter(i => i !== index && !collage.cells[i]?.asset)];
+  pictures.forEach(({ id }, n) => {
+    const at = targets[n];
+    if (at !== undefined) {
+      collage.cells[at] = newCell(id);
+    }
+  });
+  changed();
+  renderPanel();
+}
+
+async function pickForCell() {
+  if (cellIndex !== null) {
+    const index = cellIndex;
+    await fillFrom(index, await pickFiles('image/*', { multiple: !cell()?.asset }));
+  }
+}
+
+function swapCell(by: number) {
+  const { collage } = doc();
+  if (!collage || cellIndex === null) {
+    return;
+  }
+  const count = cellRects(doc()).length;
+  const to = (cellIndex + by + count) % count;
+  const [a, b] = [collage.cells[cellIndex], collage.cells[to]];
+  if (a && b) {
+    collage.cells[cellIndex] = b;
+    collage.cells[to] = a;
+    cellIndex = to;
+    changed();
+    renderPanel();
   }
 }
 
@@ -525,7 +680,7 @@ const effects = () => doc().effects ?? NO_EFFECTS;
 let samples: { asset: string; urls: string[] } | null = null;
 
 function presetSamples(): string[] {
-  const asset = doc().photo.asset;
+  const asset = mainAsset(doc());
   const image = asset ? getAsset(asset) : undefined;
   if (!asset || !image) {
     return [];
@@ -548,10 +703,46 @@ function presetSamples(): string[] {
   return samples.urls;
 }
 
+const SHAPES: [number, string][] = [
+  [1, 'Square'],
+  [1.25, 'Portrait'],
+  [0.75, 'Landscape'],
+  [16 / 9, 'Tall'],
+  [9 / 16, 'Wide']
+];
+
+const collageControls = (collage: Collage) => `
+  <div class="collages">${COLLAGES.map(
+    l => `<button class="collage" data-collage="${l.id}" aria-pressed="${l.id === collage.layout}" aria-label="${l.cells.length} pictures, ${l.id.slice(2)}">
+      ${l.cells.map(([x, y, w, h]) => `<i style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>`).join('')}</button>`
+  ).join('')}</div>
+  <p class="tip">Tap a frame to choose it. Drag or pinch to move the picture inside it.</p>
+  ${slider('collage.gap', 'Gap', collage.gap, 0, 80)}
+  ${slider('collage.border', 'Border', collage.border, 0, 80)}
+  ${slider('collage.radius', 'Corners', collage.radius, 0, 1, 0.05)}
+  ${field('Gap and border color', swatches('collage.color', collage.color))}
+  ${field('Shape', `<div class="row">${SHAPES.map(([r, label]) => `<button class="soft" data-shape="${r}" aria-pressed="${Math.abs(r - doc().ratio) < 0.001}">${label}</button>`).join('')}</div>`)}
+  <h3 class="panel-title">Meme layout</h3>`;
+
+const cellControls = (picture: Cell) => `
+  <div class="row">
+    <button class="soft" data-act="pickForCell">${icon('image')}${picture.asset ? 'Change picture' : 'Add pictures'}</button>
+    <button class="soft" data-act="cellBack">${icon('back')}Swap back</button>
+    <button class="soft" data-act="cellForward">${icon('forward')}Swap forward</button>
+    ${picture.asset ? `<button class="soft" data-act="clearCell">${icon('trash')}Remove</button>` : ''}
+  </div>
+  ${picture.asset ? slider('cell.zoom', 'Zoom', picture.zoom, 1, 5, 0.05) + '<p class="tip">Drag the picture to move it inside its frame.</p>' : ''}`;
+
 const tools: Record<Tool, () => string> = {
   layout: () => `
+    ${doc().collage ? collageControls(doc().collage!) : ''}
     <div class="layouts">${LAYOUTS.map(l => `<button class="layout" data-layout="${l.id}" aria-pressed="${l.id === doc().layout}"><i class="lay lay-${l.id}" aria-hidden="true"><u></u><u></u><u></u></i><span>${l.name}</span></button>`).join('')}</div>
-    <div class="row"><button class="soft" data-act="changePhoto">${icon('image')}${doc().photo.asset ? 'Change picture' : 'Add a background picture'}</button></div>`,
+    ${
+      doc().collage
+        ? `<div class="row"><button class="soft" data-act="endCollage">${icon('image')}Back to one picture</button></div>`
+        : `<div class="row"><button class="soft" data-act="changePhoto">${icon('image')}${doc().photo.asset ? 'Change picture' : 'Add a background picture'}</button>
+      <button class="soft" data-act="startCollage">${icon('grid')}Make a collage</button></div>`
+    }`,
   sticker: () => `
     <div class="row"><button class="soft" data-act="addImage">${icon('image')}Add your own picture</button></div>
     <div class="stickers">${STICKERS.map(s => `<button data-sticker="${s}" aria-label="Add ${s}">${s}</button>`).join('')}</div>`,
@@ -565,7 +756,7 @@ const tools: Record<Tool, () => string> = {
         <button class="soft" data-censor="bar">Black bar</button>
       </div>`
     );
-    if (!doc().photo.asset) {
+    if (!mainAsset(doc())) {
       return `<p class="tip">Filters work on a picture, and this meme doesn't have one yet.</p>
         <div class="row"><button class="soft" data-act="changePhoto">${icon('image')}Add a background picture</button></div>${hide}`;
     }
@@ -612,7 +803,8 @@ function renderPanel() {
   const text = selectedText();
   const editingText = text && !text.sticker ? text : null;
   const keep = panel.dataset.view;
-  const now = layer ? `${layer.id}:${textTab}` : tool;
+  const picture = layer ? null : cell();
+  const now = layer ? `${layer.id}:${textTab}` : picture ? `cell:${cellIndex}` : tool;
   const scroll = panel.scrollTop;
 
   $('#textRow').hidden = !editingText;
@@ -626,19 +818,21 @@ function renderPanel() {
             ([id, label]) => `<button data-tab="${id}" aria-pressed="${id === textTab}">${label}</button>`
           ).join('')
         : `<strong>${text?.sticker ? 'Sticker' : layerName(layer)}</strong>`)
-    : [
-        ['layout', 'layout', 'Layout'],
-        ['text', 'text', 'Text'],
-        ['sticker', 'smile', 'Stickers'],
-        ['effects', 'wand', 'Effects'],
-        ['size', 'crop', 'Size'],
-        ['layers', 'layers', 'Layers']
-      ]
-        .map(
-          ([id, glyph, label]) =>
-            `<button class="tool" data-tool="${id}" aria-pressed="${id === tool}">${icon(glyph)}<span>${label}</span></button>`
-        )
-        .join('');
+    : picture
+      ? `<button class="tab-back" data-act="done" aria-label="Done with this picture">${icon('check')}</button><strong>Picture ${(cellIndex ?? 0) + 1}</strong>`
+      : [
+          ['layout', 'layout', 'Layout'],
+          ['text', 'text', 'Text'],
+          ['sticker', 'smile', 'Stickers'],
+          ['effects', 'wand', 'Effects'],
+          ['size', 'crop', 'Size'],
+          ['layers', 'layers', 'Layers']
+        ]
+          .map(
+            ([id, glyph, label]) =>
+              `<button class="tool" data-tool="${id}" aria-pressed="${id === tool}">${icon(glyph)}<span>${label}</span></button>`
+          )
+          .join('');
 
   if (editingText) {
     panel.innerHTML = textTabs[textTab](editingText) + (textTab === 'shape' ? layerActions(editingText) : '');
@@ -648,13 +842,21 @@ function renderPanel() {
       ${layerActions(layer)}
       ${slider('rotate', 'Tilt', layer.rotate, -180, 180)}
       ${layer.type === 'censor' ? '' : slider('opacity', 'Opacity', layer.opacity, 0.1, 1, 0.05)}
-      ${layer.type === 'image' ? slider('radius', 'Round corners', layer.radius, 0, 1, 0.05) + `<div class="row"><button class="soft" data-act="flip">${icon('flip')}Flip</button></div>` : ''}
+      ${layer.type === 'image' ? slider('radius', 'Corners', layer.radius, 0, 1, 0.05) + `<div class="row"><button class="soft" data-act="flip">${icon('flip')}Flip</button></div>` : ''}
       ${layer.type === 'rect' ? field('Fill', swatches('fill', layer.fill?.startsWith('#') ? layer.fill : '')) : ''}`;
+  } else if (picture) {
+    panel.innerHTML = cellControls(picture);
   } else {
     panel.innerHTML = tools[tool]();
   }
   panel.dataset.view = now;
   panel.scrollTop = keep === now ? scroll : 0;
+  // Rebuilding the panel rewinds its sideways strips, so bring the chosen item back into view.
+  const chosen = panel.querySelector<HTMLElement>('.collages [aria-pressed="true"], .filters [aria-pressed="true"]');
+  if (chosen?.parentElement) {
+    const strip = chosen.parentElement;
+    strip.scrollLeft = chosen.offsetLeft - strip.offsetLeft - (strip.clientWidth - chosen.offsetWidth) / 2;
+  }
 }
 
 /** Controls name the setting they change in the markup, so this is the one place types can't follow. */
@@ -663,6 +865,10 @@ const assign = <T extends object>(target: T, key: string, value: Value): T => Ob
 function setValue(key: string, value: Value) {
   if (key.startsWith('doc.')) {
     assign(doc(), key.slice(4), value);
+  } else if (key.startsWith('collage.')) {
+    assign(doc().collage ?? {}, key.slice(8), value);
+  } else if (key.startsWith('cell.')) {
+    assign(cell() ?? {}, key.slice(5), value);
   } else if (key.startsWith('fx.')) {
     doc().effects = assign({ ...effects() }, key.slice(3), value);
   } else {
@@ -717,6 +923,22 @@ const acts: Record<string, () => void> = {
     doc().pad = 'blur';
     changed();
     renderPanel();
+  },
+  startCollage() {
+    makeCollage(doc(), doc().photo.asset ? [doc().photo.asset!] : []);
+    changed();
+    renderPanel();
+  },
+  endCollage,
+  pickForCell,
+  cellBack: () => swapCell(-1),
+  cellForward: () => swapCell(1),
+  clearCell() {
+    if (doc().collage && cellIndex !== null) {
+      doc().collage!.cells[cellIndex] = newCell();
+      changed();
+      renderPanel();
+    }
   },
   resetEffects: () => {
     doc().effects = undefined;
@@ -804,6 +1026,19 @@ $('#dock').addEventListener('click', evt => {
     setValue(d.choice, d.choice === 'caps' ? d.value === 'true' : (d.value ?? ''));
     changed();
     renderPanel();
+  } else if (d.collage) {
+    const { collage } = doc();
+    if (collage) {
+      collage.layout = d.collage;
+      fillCells(collage);
+    }
+    changed();
+    renderPanel();
+  } else if (d.shape) {
+    doc().ratio = Number(d.shape);
+    applyLayout(doc(), doc().layout);
+    changed();
+    renderPanel();
   } else if (d.preset) {
     const { filter, fry }: { filter: FilterId; fry: number } = PRESETS[Number(d.preset)] ?? NO_EFFECTS;
     doc().effects = { ...effects(), filter, fry };
@@ -820,7 +1055,7 @@ $('#dock').addEventListener('click', evt => {
     renderPanel();
   } else if (d.aspect != null) {
     doc().aspect = Number(d.aspect) || null;
-    if (doc().aspect && doc().photo.asset && doc().pad === '#ffffff') {
+    if (doc().aspect && mainAsset(doc()) && doc().pad === '#ffffff') {
       doc().pad = 'blur';
     }
     changed();
@@ -875,6 +1110,45 @@ bindGestures(stage, {
     return hit ?? null;
   },
   select,
+  cell,
+  pickCell(point) {
+    const index = cellRects(doc()).findIndex(
+      r => point.x >= r.x && point.x <= r.x + r.w && point.y >= r.y && point.y <= r.y + r.h
+    );
+    if (index < 0) {
+      return null;
+    }
+    if (index !== cellIndex || selectedId) {
+      selectedId = null;
+      cellIndex = index;
+      renderPanel();
+      draw();
+    }
+    return cell();
+  },
+  frameCell(from, dx, dy, zoom) {
+    const picture = cell();
+    const rect = cellRect();
+    const image = picture?.asset ? getAsset(picture.asset) : undefined;
+    if (!picture || !rect || !image) {
+      return;
+    }
+    picture.zoom = Math.min(5, Math.max(1, from.zoom * zoom));
+    const at = placeInCell({ ...from, zoom: picture.zoom }, rect, image.naturalWidth, image.naturalHeight);
+    const moved = placeInCell(
+      { ...picture, cx: at.cx - dx / at.w, cy: at.cy - dy / at.h },
+      rect,
+      image.naturalWidth,
+      image.naturalHeight
+    );
+    picture.cx = moved.cx;
+    picture.cy = moved.cy;
+  },
+  tapCell() {
+    if (!cell()?.asset) {
+      pickForCell();
+    }
+  },
   edit: () => textInput.focus(),
   snap(layer) {
     const near = 9 / view.scale;
@@ -974,6 +1248,7 @@ export function openEditor(next: Meme): void {
   meme = next;
   history = new History(meme.doc);
   selectedId = null;
+  cellIndex = null;
   tool = 'layout';
   textTab = 'looks';
   guides = { x: false, y: false };
@@ -991,4 +1266,5 @@ export async function closeEditor(): Promise<void> {
   }
   meme = null;
   selectedId = null;
+  cellIndex = null;
 }

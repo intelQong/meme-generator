@@ -3,6 +3,7 @@ import type { CensorLayer, Doc, Layer, TextLayer } from './model.ts';
 import { characters, layoutText } from './text-layout.ts';
 import type { Line, Measurer } from './text-layout.ts';
 import { context2d } from '../ui.ts';
+import { cellRects, mainAsset, placeInCell } from './collage.ts';
 import { withEffects } from './effects.ts';
 
 type GetAsset = (id: string) => HTMLImageElement | undefined;
@@ -24,7 +25,8 @@ export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAss
   ctx.fillStyle = doc.aspect && doc.pad !== 'blur' ? doc.pad : doc.bg;
   ctx.fillRect(0, 0, w, h);
 
-  const original = doc.photo.asset ? getAsset(doc.photo.asset) : undefined;
+  const main = mainAsset(doc);
+  const original = main ? getAsset(main) : undefined;
   const photo = original && withEffects(original, doc.effects, doc.photo.w * scale);
 
   if (doc.aspect && doc.pad === 'blur' && photo) {
@@ -37,7 +39,9 @@ export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAss
     ctx.fillStyle = doc.bg;
     ctx.fillRect(0, 0, 1000, doc.h);
   }
-  if (photo) {
+  if (doc.collage) {
+    drawCollage(ctx, doc, getAsset, scale);
+  } else if (photo) {
     ctx.drawImage(photo, doc.photo.x, doc.photo.y, doc.photo.w, doc.photo.h);
   }
   for (const layer of doc.layers) {
@@ -49,6 +53,30 @@ export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAss
     drawMark(ctx, doc, w - ox, h - oy);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+function drawCollage(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAsset, scale: number) {
+  const { collage, photo } = doc;
+  if (!collage) {
+    return;
+  }
+  ctx.fillStyle = collage.color;
+  ctx.fillRect(photo.x, photo.y, photo.w, photo.h);
+
+  cellRects(doc).forEach((rect, i) => {
+    const cell = collage.cells[i];
+    const image = cell?.asset ? getAsset(cell.asset) : undefined;
+    if (!cell || !image) {
+      return;
+    }
+    const at = placeInCell(cell, rect, image.naturalWidth, image.naturalHeight);
+    ctx.save();
+    ctx.beginPath();
+    roundedRect(ctx, rect.x, rect.y, rect.w, rect.h, (collage.radius * Math.min(rect.w, rect.h)) / 2);
+    ctx.clip();
+    ctx.drawImage(withEffects(image, doc.effects, at.w * scale), at.x, at.y, at.w, at.h);
+    ctx.restore();
+  });
 }
 
 export function layerSize(ctx: Measurer, layer: Layer): { w: number; h: number } {
