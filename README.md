@@ -13,6 +13,8 @@ A free meme maker for iPhone, Android and computers. Every font, color and layou
 - Layouts: classic, caption bar, social post, poster, breaking news, quote and freestyle
 - Drag, pinch and rotate text, stickers and your own pictures; snapping, layers, undo and redo
 - 37 fonts plus your own, 16 ready-made looks, gradients, outlines, shadows, glow, curved text, highlighted words
+- Photo effects: 14 filters including deep fried, plus brightness, contrast, color, warmth, blur, pixelate, dark edges and grain
+- Hide a face or a name with pixels, blur or a black bar
 - Square, portrait, story and wide sizes
 - Drafts saved automatically, reusable templates, favorites and recents
 - Full-resolution JPG or PNG through share, download or copy
@@ -39,6 +41,7 @@ HTML, CSS and strict TypeScript with no runtime dependencies, built with [Parcel
 | `src/js/editor/editor.ts` | Editor screen and tools |
 | `src/js/editor/gestures.ts` | Drag, pinch and rotate |
 | `src/js/editor/render.ts` | Drawing the meme |
+| `src/js/editor/effects.ts` | Photo filters and deep fry |
 | `src/js/editor/layouts.ts` | Classic, caption bar, poster and other layouts |
 | `src/js/editor/looks.ts` | Ready-made text looks |
 | `src/js/editor/templates-data.ts` | Built-in templates, search words and text positions |

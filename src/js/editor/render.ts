@@ -1,8 +1,9 @@
 import { frame } from './model.ts';
-import type { Doc, Layer, TextLayer } from './model.ts';
+import type { CensorLayer, Doc, Layer, TextLayer } from './model.ts';
 import { characters, layoutText } from './text-layout.ts';
 import type { Line, Measurer } from './text-layout.ts';
 import { context2d } from '../ui.ts';
+import { withEffects } from './effects.ts';
 
 type GetAsset = (id: string) => HTMLImageElement | undefined;
 
@@ -23,7 +24,8 @@ export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAss
   ctx.fillStyle = doc.aspect && doc.pad !== 'blur' ? doc.pad : doc.bg;
   ctx.fillRect(0, 0, w, h);
 
-  const photo = doc.photo.asset && getAsset(doc.photo.asset);
+  const original = doc.photo.asset ? getAsset(doc.photo.asset) : undefined;
+  const photo = original && withEffects(original, doc.effects, doc.photo.w * scale);
 
   if (doc.aspect && doc.pad === 'blur' && photo) {
     drawBlurred(ctx, photo, w, h);
@@ -71,6 +73,8 @@ function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer, getAsset: GetAss
 
   if (layer.type === 'text') {
     drawText(ctx, layer, scale);
+  } else if (layer.type === 'censor') {
+    drawCensor(ctx, layer);
   } else {
     const { w, h } = layer;
     ctx.beginPath();
@@ -242,6 +246,30 @@ function placeOnCurve(ctx: CanvasRenderingContext2D, line: Line, baseline: numbe
   }
 }
 
+/** Redraw what's already on the canvas under this box through a tiny copy, so the detail is really gone. */
+function drawCensor(ctx: CanvasRenderingContext2D, { w, h, mode, amount }: CensorLayer) {
+  if (mode === 'bar') {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    return;
+  }
+  const block = 10 + amount * 0.7;
+  const small = document.createElement('canvas');
+  small.width = Math.max(2, Math.round(w / block));
+  small.height = Math.max(2, Math.round(h / block));
+  const sctx = context2d(small);
+  const toSmall = new DOMMatrix()
+    .scale(small.width / w, small.height / h)
+    .translate(w / 2, h / 2)
+    .multiply(ctx.getTransform().inverse());
+  sctx.setTransform(toSmall);
+  sctx.imageSmoothingQuality = 'high';
+  sctx.drawImage(ctx.canvas, 0, 0);
+  ctx.imageSmoothingEnabled = mode === 'blur';
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, -w / 2, -h / 2, w, h);
+}
+
 function drawMark(ctx: CanvasRenderingContext2D, doc: Doc, right: number, bottom: number) {
   ctx.font = '600 22px "Helvetica Neue", Arial, sans-serif';
   ctx.textAlign = 'right';
@@ -255,12 +283,12 @@ function drawMark(ctx: CanvasRenderingContext2D, doc: Doc, right: number, bottom
 }
 
 /** Safari can't be relied on for canvas filters: shrink to a few pixels and let smoothing do the blur. */
-function drawBlurred(ctx: CanvasRenderingContext2D, image: HTMLImageElement, w: number, h: number) {
+function drawBlurred(ctx: CanvasRenderingContext2D, image: HTMLImageElement | HTMLCanvasElement, w: number, h: number) {
   const small = document.createElement('canvas');
   small.width = 24;
   small.height = Math.max(1, Math.round((24 * h) / w));
-  const iw = image.naturalWidth;
-  const ih = image.naturalHeight;
+  const iw = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+  const ih = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
   const cover = Math.max(small.width / iw, small.height / ih);
   const sctx = context2d(small);
   sctx.drawImage(image, (small.width - iw * cover) / 2, (small.height - ih * cover) / 2, iw * cover, ih * cover);

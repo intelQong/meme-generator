@@ -1,11 +1,12 @@
 import { $, closest, context2d, esc, icon, pickFile, toast } from '../ui.ts';
 import { storage } from '../utils/storage.ts';
 import { uid } from '../utils/uid.ts';
-import { frame, History, newImage, newText } from './model.ts';
-import type { Doc, Layer, LayoutId, Meme, TextLayer, TextStyle } from './model.ts';
+import { frame, History, newCensor, newImage, newText } from './model.ts';
+import type { CensorLayer, Doc, FilterId, Layer, LayoutId, Meme, TextLayer, TextStyle } from './model.ts';
 import { hitTest, layerSize, render } from './render.ts';
 import { applyLayout, LAYOUTS, reflow } from './layouts.ts';
 import { FONTS, loadFont } from './fonts.ts';
+import { isPlain, NO_EFFECTS, PRESETS, withEffects } from './effects.ts';
 import { LOOK_KEYS, LOOKS } from './looks.ts';
 import type { Look } from './looks.ts';
 import { addAsset, getAsset, saveMeme, uploadFont, userFonts } from './store.ts';
@@ -13,7 +14,7 @@ import { bindGestures } from './gestures.ts';
 import type { Point } from './gestures.ts';
 import { openExport } from './export.ts';
 
-type Tool = 'layout' | 'sticker' | 'size' | 'layers';
+type Tool = 'layout' | 'sticker' | 'effects' | 'size' | 'layers';
 type TextTab = 'looks' | 'font' | 'color' | 'edge' | 'shape';
 type Value = string | number | boolean;
 
@@ -156,7 +157,8 @@ function placeSelection() {
   box.style.height = `${ph}px`;
   box.style.transform = `translate(${view.left + layer.x * view.scale - pw / 2}px, ${view.top + layer.y * view.scale - ph / 2}px) rotate(${layer.rotate}deg)`;
   box.classList.toggle('is-locked', !!layer.locked);
-  $('[data-handle="width"]', box).hidden = layer.type !== 'text' || !!layer.sticker || !!layer.locked;
+  $('[data-handle="width"]', box).hidden =
+    !!layer.locked || !(layer.type === 'censor' || (layer.type === 'text' && !layer.sticker));
   $('[data-handle="scale"]', box).hidden = !!layer.locked;
   $('[data-handle="remove"]', box).hidden = !!layer.locked;
 }
@@ -292,6 +294,10 @@ function addSticker(emoji: string) {
       sticker: true
     })
   );
+}
+
+function addCensor(mode: CensorLayer['mode']) {
+  addLayer(newCensor({ x: 500, y: doc().h / 2, w: 300, h: mode === 'bar' ? 80 : 200, mode }));
 }
 
 export async function addImageLayer(file: File): Promise<void> {
@@ -485,6 +491,14 @@ const layerActions = (layer: Layer) => `
     <button class="soft" data-act="remove">${icon('trash')}Delete</button>
   </div>`;
 
+const censorControls = (layer: CensorLayer) => `
+  ${choice('mode', layer.mode, [
+    ['pixel', 'Pixelate'],
+    ['blur', 'Blur'],
+    ['bar', 'Black bar']
+  ])}
+  ${layer.mode === 'bar' ? '' : slider('amount', 'Strength', layer.amount, 1, 100)}`;
+
 const STICKERS =
   '😂 🤣 😭 💀 😎 🤡 😏 🙃 😬 🤔 🧐 😳 🥺 😤 😡 🤯 🥴 😴 🤢 🥶 🥵 😈 👻 👽 🤖 💩 🐸 🐶 🐱 🐒 🐔 🐐 🦍 🐍 👀 👁️ 👄 🧠 💪 👍 👎 👏 🙏 🤝 🤌 👌 ✌️ 🖕 👉 👈 👆 👇 ❤️ 💔 🔥 💯 💥 💢 💦 💨 ✨ ⭐ ⚡ 🌈 ❌ ✅ ❓ ❗ 🚫 ⚠️ 🔴 ⬆️ ⬇️ ➡️ ⬅️ 👑 🎩 🧢 🕶️ 💎 💰 💸 📈 📉 🏆 🎉 🍿 🍕 🍔 🌶️ ☕ 🍺 🚀 🚗 🚨 📸 📱 💻 🎮 ⏰ 🗿 🤏'.split(
     ' '
@@ -499,7 +513,40 @@ const ASPECTS: [string, string, number][] = [
 ];
 
 const layerName = (layer: Layer) =>
-  layer.type === 'text' ? layer.text || 'Empty text' : layer.type === 'image' ? 'Picture' : 'Layout shape';
+  layer.type === 'text'
+    ? layer.text || 'Empty text'
+    : { image: 'Picture', censor: 'Hidden area', rect: 'Layout shape' }[layer.type];
+
+const LAYER_ICONS = { text: 'text', image: 'image', censor: 'eyeoff', rect: 'layout' };
+
+const effects = () => doc().effects ?? NO_EFFECTS;
+
+/** Small previews of the open picture, made once per picture. */
+let samples: { asset: string; urls: string[] } | null = null;
+
+function presetSamples(): string[] {
+  const asset = doc().photo.asset;
+  const image = asset ? getAsset(asset) : undefined;
+  if (!asset || !image) {
+    return [];
+  }
+  if (samples?.asset !== asset) {
+    const small = document.createElement('canvas');
+    small.width = 132;
+    small.height = 100;
+    const sctx = context2d(small);
+    const { naturalWidth: iw, naturalHeight: ih } = image;
+    const cover = Math.max(small.width / iw, small.height / ih);
+    const [w, h] = [iw * cover, ih * cover];
+    const urls = PRESETS.map(({ filter, fry }) => {
+      const picture = withEffects(image, { ...NO_EFFECTS, filter, fry }, w);
+      sctx.drawImage(picture, (small.width - w) / 2, (small.height - h) / 2, w, h);
+      return small.toDataURL('image/jpeg', 0.8);
+    });
+    samples = { asset, urls };
+  }
+  return samples.urls;
+}
 
 const tools: Record<Tool, () => string> = {
   layout: () => `
@@ -508,6 +555,35 @@ const tools: Record<Tool, () => string> = {
   sticker: () => `
     <div class="row"><button class="soft" data-act="addImage">${icon('image')}Add your own picture</button></div>
     <div class="stickers">${STICKERS.map(s => `<button data-sticker="${s}" aria-label="Add ${s}">${s}</button>`).join('')}</div>`,
+  effects: () => {
+    const fx = effects();
+    const hide = field(
+      'Hide something',
+      `<div class="row">
+        <button class="soft" data-censor="pixel">Pixelate</button>
+        <button class="soft" data-censor="blur">Blur</button>
+        <button class="soft" data-censor="bar">Black bar</button>
+      </div>`
+    );
+    if (!doc().photo.asset) {
+      return `<p class="tip">Filters work on a picture, and this meme doesn't have one yet.</p>
+        <div class="row"><button class="soft" data-act="changePhoto">${icon('image')}Add a background picture</button></div>${hide}`;
+    }
+    const urls = presetSamples();
+    return `
+      <div class="filters">${PRESETS.map((p, i) => `<button class="filter" data-preset="${i}" aria-pressed="${p.filter === fx.filter && p.fry === fx.fry}"><img src="${urls[i]}" alt=""><span>${esc(p.name)}</span></button>`).join('')}</div>
+      ${hide}
+      ${slider('fx.fry', 'Deep fry', fx.fry, 0, 100)}
+      ${slider('fx.brightness', 'Brightness', fx.brightness, -100, 100)}
+      ${slider('fx.contrast', 'Contrast', fx.contrast, -100, 100)}
+      ${slider('fx.saturation', 'Color', fx.saturation, -100, 100)}
+      ${slider('fx.warmth', 'Warmth', fx.warmth, -100, 100)}
+      ${slider('fx.blur', 'Blur', fx.blur, 0, 100)}
+      ${slider('fx.pixelate', 'Pixelate', fx.pixelate, 0, 100)}
+      ${slider('fx.vignette', 'Dark edges', fx.vignette, 0, 100)}
+      ${slider('fx.grain', 'Grain', fx.grain, 0, 100)}
+      <div class="row"><button class="soft" data-act="resetEffects" ${isPlain(fx) ? 'disabled' : ''}>${icon('undo')}Reset effects</button></div>`;
+  },
   size: () => `
     <div class="aspects">${ASPECTS.map(([v, label, r]) => `<button class="aspect" data-aspect="${v}" aria-pressed="${String(doc().aspect ?? '') === v}"><i style="aspect-ratio:${r}" class="${v ? '' : 'orig'}" aria-hidden="true"></i><span>${label}</span></button>`).join('')}</div>
     ${doc().aspect ? field('Fill the edges', `<div class="row"><button class="soft" data-act="blur" aria-pressed="${doc().pad === 'blur'}">Blurred picture</button></div>${swatches('doc.pad', doc().pad === 'blur' ? '' : doc().pad)}`) : ''}
@@ -517,7 +593,7 @@ const tools: Record<Tool, () => string> = {
       .reverse()
       .map(
         l => `<li class="${l.id === selectedId ? 'on' : ''}">
-        <button class="layer-name" data-pick="${l.id}">${icon(l.type === 'text' ? 'text' : l.type === 'image' ? 'image' : 'layout')}<span>${esc(layerName(l))}</span></button>
+        <button class="layer-name" data-pick="${l.id}">${icon(LAYER_ICONS[l.type])}<span>${esc(layerName(l))}</span></button>
         <button data-up="${l.id}" aria-label="Move forward">${icon('up')}</button>
         <button data-down="${l.id}" aria-label="Move back">${icon('down')}</button>
         <button data-hide="${l.id}" aria-pressed="${!!l.hidden}" aria-label="${l.hidden ? 'Show' : 'Hide'}">${icon(l.hidden ? 'eyeoff' : 'eye')}</button>
@@ -554,6 +630,7 @@ function renderPanel() {
         ['layout', 'layout', 'Layout'],
         ['text', 'text', 'Text'],
         ['sticker', 'smile', 'Stickers'],
+        ['effects', 'wand', 'Effects'],
         ['size', 'crop', 'Size'],
         ['layers', 'layers', 'Layers']
       ]
@@ -567,9 +644,10 @@ function renderPanel() {
     panel.innerHTML = textTabs[textTab](editingText) + (textTab === 'shape' ? layerActions(editingText) : '');
   } else if (layer) {
     panel.innerHTML = `
+      ${layer.type === 'censor' ? censorControls(layer) : ''}
       ${layerActions(layer)}
       ${slider('rotate', 'Tilt', layer.rotate, -180, 180)}
-      ${slider('opacity', 'Opacity', layer.opacity, 0.1, 1, 0.05)}
+      ${layer.type === 'censor' ? '' : slider('opacity', 'Opacity', layer.opacity, 0.1, 1, 0.05)}
       ${layer.type === 'image' ? slider('radius', 'Round corners', layer.radius, 0, 1, 0.05) + `<div class="row"><button class="soft" data-act="flip">${icon('flip')}Flip</button></div>` : ''}
       ${layer.type === 'rect' ? field('Fill', swatches('fill', layer.fill?.startsWith('#') ? layer.fill : '')) : ''}`;
   } else {
@@ -580,11 +658,13 @@ function renderPanel() {
 }
 
 /** Controls name the setting they change in the markup, so this is the one place types can't follow. */
-const assign = (target: object, key: string, value: Value) => Object.assign(target, { [key]: value });
+const assign = <T extends object>(target: T, key: string, value: Value): T => Object.assign(target, { [key]: value });
 
 function setValue(key: string, value: Value) {
   if (key.startsWith('doc.')) {
     assign(doc(), key.slice(4), value);
+  } else if (key.startsWith('fx.')) {
+    doc().effects = assign({ ...effects() }, key.slice(3), value);
   } else {
     const layer = selected();
     if (!layer) {
@@ -635,6 +715,11 @@ const acts: Record<string, () => void> = {
   },
   blur: () => {
     doc().pad = 'blur';
+    changed();
+    renderPanel();
+  },
+  resetEffects: () => {
+    doc().effects = undefined;
     changed();
     renderPanel();
   },
@@ -719,6 +804,13 @@ $('#dock').addEventListener('click', evt => {
     setValue(d.choice, d.choice === 'caps' ? d.value === 'true' : (d.value ?? ''));
     changed();
     renderPanel();
+  } else if (d.preset) {
+    const { filter, fry }: { filter: FilterId; fry: number } = PRESETS[Number(d.preset)] ?? NO_EFFECTS;
+    doc().effects = { ...effects(), filter, fry };
+    changed();
+    renderPanel();
+  } else if (d.censor) {
+    addCensor(d.censor as CensorLayer['mode']);
   } else if (d.sticker) {
     addSticker(d.sticker);
   } else if (d.layout) {

@@ -5,6 +5,7 @@ import { layoutText, parseHighlights } from '../src/js/editor/text-layout.ts';
 import type { Measurer } from '../src/js/editor/text-layout.ts';
 import type { Doc, TextLayer } from '../src/js/editor/model.ts';
 import { applyLayout, LAYOUTS, reflow } from '../src/js/editor/layouts.ts';
+import { NO_EFFECTS, PRESETS, isPlain, processPixels } from '../src/js/editor/effects.ts';
 import { merge, search } from '../src/js/editor/templates.ts';
 
 // Stand-in canvas: every character is half the font size wide.
@@ -133,4 +134,48 @@ test('the online list adds new formats without duplicating built-in ones', () =>
   assert.equal(all[0]?.id, 'drake-hotline-bling');
   assert.equal(all.length, merge([]).length + 1);
   assert.equal(all[1]?.boxes?.length, 4);
+});
+
+const pixels = (w: number, h: number) => {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    data.set([(i * 37) % 256, (i * 91) % 256, (i * 13) % 256, 255], i * 4);
+  }
+  return data;
+};
+
+test('effects at zero leave the picture untouched', () => {
+  const data = pixels(20, 10);
+  processPixels(data, 20, 10, NO_EFFECTS);
+  assert.deepEqual(data, pixels(20, 10));
+  assert.ok(isPlain(undefined) && isPlain({ ...NO_EFFECTS }) && !isPlain({ ...NO_EFFECTS, blur: 1 }));
+});
+
+test('every filter gives the same result each time and never touches transparency', () => {
+  for (const { name, filter, fry } of PRESETS) {
+    const fx = { ...NO_EFFECTS, filter, fry, grain: 30, vignette: 40, blur: 10 };
+    const [one, two] = [pixels(24, 18), pixels(24, 18)];
+    processPixels(one, 24, 18, fx);
+    processPixels(two, 24, 18, fx);
+    assert.deepEqual(one, two, name);
+    assert.ok(
+      one.every((v, i) => i % 4 !== 3 || v === 255),
+      name
+    );
+  }
+});
+
+test('black and white removes color, blur evens out detail', () => {
+  const mono = pixels(8, 8);
+  processPixels(mono, 8, 8, { ...NO_EFFECTS, filter: 'mono' });
+  for (let p = 0; p < mono.length; p += 4) {
+    assert.ok(Math.abs(mono[p]! - mono[p + 1]!) <= 1 && Math.abs(mono[p]! - mono[p + 2]!) <= 1);
+  }
+  const range = (d: Uint8ClampedArray) => {
+    const reds = d.filter((_, i) => i % 4 === 0);
+    return Math.max(...reds) - Math.min(...reds);
+  };
+  const blurred = pixels(60, 60);
+  processPixels(blurred, 60, 60, { ...NO_EFFECTS, blur: 100 });
+  assert.ok(range(blurred) < range(pixels(60, 60)) * 0.6);
 });

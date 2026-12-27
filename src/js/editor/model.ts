@@ -76,7 +76,44 @@ export interface RectLayer extends LayerBase {
   lineWidth?: number;
 }
 
-export type Layer = TextLayer | ImageLayer | RectLayer;
+/** Hides whatever is underneath it: a face, a name, a number plate. */
+export interface CensorLayer extends LayerBase {
+  type: 'censor';
+  h: number;
+  mode: 'pixel' | 'blur' | 'bar';
+  /** 1 to 100: how coarse the hiding is. */
+  amount: number;
+}
+
+export type Layer = TextLayer | ImageLayer | RectLayer | CensorLayer;
+
+export type FilterId =
+  | 'none'
+  | 'mono'
+  | 'noir'
+  | 'sepia'
+  | 'vivid'
+  | 'faded'
+  | 'warm'
+  | 'cold'
+  | 'negative'
+  | 'night'
+  | 'thermal'
+  | 'poster';
+
+/** Photo effects. Every number is 0 for "off"; the colour ones run -100 to 100, the rest 0 to 100. */
+export interface Effects {
+  filter: FilterId;
+  fry: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  warmth: number;
+  blur: number;
+  pixelate: number;
+  vignette: number;
+  grain: number;
+}
 
 export interface Photo {
   asset: string | null;
@@ -101,6 +138,8 @@ export interface Doc {
   bar: { top: number; bottom: number } | null;
   mark: string;
   photo: Photo;
+  /** Missing on memes saved before effects existed. */
+  effects?: Effects;
   layers: Layer[];
 }
 
@@ -158,6 +197,16 @@ export const newRect = (props: Pick<RectLayer, 'x' | 'y' | 'w' | 'h'> & Partial<
   opacity: 1,
   radius: 0,
   locked: true,
+  ...props
+});
+
+export const newCensor = (props: Pick<CensorLayer, 'x' | 'y' | 'w' | 'h'> & Partial<CensorLayer>): CensorLayer => ({
+  type: 'censor',
+  id: uid('censor'),
+  rotate: 0,
+  opacity: 1,
+  mode: 'pixel',
+  amount: 50,
   ...props
 });
 

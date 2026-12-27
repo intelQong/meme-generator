@@ -917,6 +917,37 @@ button:disabled,
   display: none;
 }
 
+.filters {
+  display: flex;
+  gap: 8px;
+  margin: 0 -14px 12px;
+  padding: 4px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.filter {
+  flex: 0 0 76px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.filter img {
+  display: block;
+  width: 76px;
+  height: 58px;
+  border-radius: 8px;
+}
+
+.filter[aria-pressed="true"] img {
+  outline: 3px solid var(--blue);
+  outline-offset: 1px;
+}
+
 .stickers {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
