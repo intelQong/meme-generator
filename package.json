@@ -32,7 +32,7 @@
     "url": "https://github.com/georapbox/meme-generator/issues"
   },
   "homepage": "https://github.com/georapbox/meme-generator#readme",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@eslint/js": "~9.39.2",
     "@parcel/packager-raw-url": "~2.16.3",

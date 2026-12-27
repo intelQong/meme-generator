@@ -2,23 +2,34 @@
 
 A free meme maker for iPhone, Android and computers. Every font, color and layout is unlocked, with no ads and no forced watermark.
 
-**[Open the app](https://intelqong.github.io/meme-generator/)**
+**[Open the app](https://intelqong.github.io/meme-generator/)** · Free for noncommercial use ([license](#license))
 
-![Three phone screens: the template library, editing text on a template, and a poster layout](screenshots/phone.jpg)
+![Four phone screens: the home screen, a prop and speech bubble, a captioned collage, and the deep fried filter](screenshots/phone.jpg)
 
 ## Features
 
+**Start from anything**
+
 - About 100 built-in templates that work offline, plus Imgflip's current most popular formats when online
 - Search by name or by describing the picture ("man looking back at another woman")
+- Your own photo, the camera, a link, a blank page, or a collage of up to 9 pictures in 23 arrangements
+
+**Make it yours**
+
 - Layouts: classic, caption bar, social post, poster, breaking news, quote and freestyle
-- Drag, pinch and rotate text, stickers and your own pictures; snapping, layers, undo and redo
-- 37 fonts plus your own, 16 ready-made looks, gradients, outlines, shadows, glow, curved text, highlighted words
-- Collages of up to 9 pictures in 23 arrangements, with gaps, borders and round corners
-- Photo effects: 14 filters including deep fried, plus brightness, contrast, color, warmth, blur, pixelate, dark edges and grain
-- Hide a face or a name with pixels, blur or a black bar
-- Square, portrait, story and wide sizes
-- Drafts saved automatically, reusable templates, favorites and recents
+- 37 fonts plus your own, 16 ready-made looks, gradients, outlines, shadows, glow, curved text and highlighted words
+- Speech, thought and shout bubbles that grow with the text
+- 18 props such as deal-with-it glasses and laser eyes, plus emoji and your own pictures as stickers
+- Pen, marker, neon line, arrows and circles
+- 14 filters including deep fried, and sliders for brightness, contrast, color, warmth, blur, pixelate, dark edges and grain
+- Hide a face or a name with a black bar, pixels or blur
+- Drag, pinch and rotate everything, with snapping, layers, undo and redo
+
+**Save and share**
+
 - Full-resolution JPG or PNG through share, download or copy
+- Square, portrait, story and wide sizes, and your own watermark if you want one
+- Drafts saved automatically, reusable templates, favorites and recents
 
 ## Install it on your phone
 
@@ -43,6 +54,7 @@ HTML, CSS and strict TypeScript with no runtime dependencies, built with [Parcel
 | `src/js/editor/gestures.ts` | Drag, pinch and rotate |
 | `src/js/editor/render.ts` | Drawing the meme |
 | `src/js/editor/collage.ts` | Collage arrangements |
+| `src/js/editor/drawing.ts`, `props.ts` | Freehand drawing and meme props |
 | `src/js/editor/effects.ts` | Photo filters and deep fry |
 | `src/js/editor/layouts.ts` | Classic, caption bar, poster and other layouts |
 | `src/js/editor/looks.ts` | Ready-made text looks |
@@ -119,8 +131,10 @@ Made by [intelQong](https://github.com/intelQong/meme-generator).
 
 Built on [Meme Generator](https://github.com/georapbox/meme-generator) by George Raptis. Popular templates come from [Imgflip](https://imgflip.com/). Each font's license sits beside it in `src/assets/fonts`.
 
-Many meme templates are film stills or photos that belong to their owners. The license below covers the code, not those pictures.
-
 ## License
 
-[The MIT License (MIT)](./LICENSE)
+**Free for personal and other noncommercial use.** You can use, change and share this app, but not for commercial purposes, under the [PolyForm Noncommercial License 1.0.0](./LICENSE). For commercial use, [contact intelQong](https://github.com/intelQong).
+
+- Memes you make with the app are not covered by this license.
+- Parts taken from the original Meme Generator by George Raptis stay under the [MIT License](./LICENSE-MIT).
+- Many meme templates are film stills or photos that belong to their owners. No license here covers those pictures.
