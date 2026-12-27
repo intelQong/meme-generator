@@ -1,4 +1,4 @@
-import { frame } from './model.ts';
+import { enlarge, frame } from './model.ts';
 import type { Crop, Doc, ImageLayer, Layer, TextLayer } from './model.ts';
 import { boxesIn, LAYOUTS } from './layouts.ts';
 
@@ -96,7 +96,7 @@ export function cropPhoto(doc: Doc, crop: Crop | undefined, ratio: number): void
   const follow = (l: Layer): Layer => {
     const place = { x: photo.x + (l.x - left) * k, y: photo.y + (l.y - top) * k };
     if (l.type !== 'text') {
-      return { ...l, ...place, w: l.w * k, h: l.h * k };
+      return { ...enlarge(l, k), ...place };
     }
     const grow = l.sticker ? k : Math.min(k, Math.max(1, 960 / l.w));
     const moved = { ...l, ...place, w: l.w * grow, size: l.size * grow, maxH: l.maxH * grow };

@@ -1,4 +1,4 @@
-import { frame } from './model.ts';
+import { censorGrid, frame } from './model.ts';
 import type { CensorLayer, Crop, Doc, Layer, TextLayer } from './model.ts';
 import { characters, layoutText } from './text-layout.ts';
 import type { Line, Measurer } from './text-layout.ts';
@@ -381,16 +381,17 @@ export function makeOpaque(data: Uint8ClampedArray): void {
 }
 
 /** Redraw what's already on the canvas under this box through a tiny copy, so the detail is really gone. */
-function drawCensor(ctx: CanvasRenderingContext2D, { w, h, mode, amount }: CensorLayer) {
+function drawCensor(ctx: CanvasRenderingContext2D, layer: CensorLayer) {
+  const { w, h, mode } = layer;
   if (mode === 'bar') {
     ctx.fillStyle = '#000000';
     ctx.fillRect(-w / 2, -h / 2, w, h);
     return;
   }
-  const block = 10 + amount * 0.7;
   const small = document.createElement('canvas');
-  small.width = Math.max(2, Math.round(w / block));
-  small.height = Math.max(2, Math.round(h / block));
+  const { across, down } = censorGrid(layer);
+  small.width = across;
+  small.height = down;
   const sctx = context2d(small);
   const toSmall = new DOMMatrix()
     .scale(small.width / w, small.height / h)

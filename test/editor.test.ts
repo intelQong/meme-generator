@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { frame, History, newCensor, newDrawing, newImage, newText } from '../src/js/editor/model.ts';
+import { censorGrid, frame, History, newCensor, newDrawing, newImage, newText } from '../src/js/editor/model.ts';
 import { layoutText, parseHighlights } from '../src/js/editor/text-layout.ts';
 import type { Measurer } from '../src/js/editor/text-layout.ts';
 import type { Doc, TextLayer } from '../src/js/editor/model.ts';
@@ -324,4 +324,17 @@ test('cropping an added picture leaves the visible part where it was', () => {
   assert.deepEqual([layer.x, layer.y, layer.w, layer.h].map(Math.round), [500, 400, 200, 200]);
   cropLayer(layer, undefined);
   assert.deepEqual([layer.x, layer.y, layer.w, layer.h].map(Math.round), [500, 500, 400, 200]);
+});
+
+test('a hidden area never shows finer detail after cropping or changing layout', () => {
+  const doc = makeDoc();
+  doc.layers.push(newCensor({ x: 500, y: 375, w: 300, h: 200 }));
+  const grid = () => censorGrid(doc.layers.find(l => l.type === 'censor')!);
+  const start = grid();
+  cropPhoto(doc, { x: 0.35, y: 0.35, w: 0.3, h: 0.3 }, 0.75);
+  assert.deepEqual(grid(), start);
+  for (const { id } of LAYOUTS) {
+    applyLayout(doc, id);
+    assert.deepEqual(grid(), start, id);
+  }
 });

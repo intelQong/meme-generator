@@ -88,6 +88,8 @@ export interface CensorLayer extends LayerBase {
   mode: 'pixel' | 'blur' | 'bar';
   /** 1 to 100: how coarse the hiding is. */
   amount: number;
+  /** How much the picture under it has been enlarged since; the blocks must grow with it. */
+  scale?: number;
 }
 
 /** A ready-made prop from props.ts. */
@@ -296,6 +298,18 @@ export const newDrawing = (): DrawLayer => ({
   strokes: [],
   origin: { x: 0, y: 0, w: 1 }
 });
+
+/** A layer enlarged together with the picture under it. A hidden area must never show finer detail afterwards. */
+export function enlarge<T extends Exclude<Layer, TextLayer>>(layer: T, k: number): T {
+  const bigger = { ...layer, w: layer.w * k, h: layer.h * k };
+  return bigger.type === 'censor' ? { ...bigger, scale: (bigger.scale ?? 1) * k } : bigger;
+}
+
+/** How many blocks a hidden area is reduced to. */
+export const censorGrid = ({ w, h, amount, scale = 1 }: CensorLayer) => {
+  const block = (10 + amount * 0.7) * scale;
+  return { across: Math.max(2, Math.round(w / block)), down: Math.max(2, Math.round(h / block)) };
+};
 
 /** The finished picture, including any padding added to reach a chosen shape (square, story…). */
 export function frame(doc: Pick<Doc, 'aspect' | 'h'>) {

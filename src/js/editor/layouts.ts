@@ -1,4 +1,4 @@
-import { DOC_WIDTH, newRect, newText } from './model.ts';
+import { DOC_WIDTH, enlarge, newRect, newText } from './model.ts';
 import type { Doc, Layer, LayoutId, Photo, RectLayer, Slot, TextArea, TextLayer } from './model.ts';
 import { layoutText } from './text-layout.ts';
 import type { Measurer } from './text-layout.ts';
@@ -262,12 +262,11 @@ export function applyLayout(doc: Doc, id: LayoutId): Doc {
   const moved = [...orphans, ...extras].map((layer): Layer => {
     const place = {
       x: built.photo.x + (layer.x - old.x) * k,
-      y: built.photo.y + (layer.y - old.y) * k,
-      w: layer.w * k
+      y: built.photo.y + (layer.y - old.y) * k
     };
     return layer.type === 'text'
-      ? { ...layer, ...place, size: layer.size * k, maxH: layer.maxH * k }
-      : { ...layer, ...place, h: layer.h * k };
+      ? { ...layer, ...place, w: layer.w * k, size: layer.size * k, maxH: layer.maxH * k }
+      : { ...enlarge(layer, k), ...place };
   });
 
   return Object.assign(doc, {
