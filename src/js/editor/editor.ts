@@ -1,35 +1,52 @@
-import { $, esc, icon, pickFile, toast } from '../ui.js';
-import { storage } from '../utils/storage.js';
-import { uid } from '../utils/uid.js';
-import { frame, History, newImage, newText } from './model.js';
-import { hitTest, layerSize, render } from './render.js';
-import { applyLayout, LAYOUTS, reflow } from './layouts.js';
-import { FONTS, loadFont } from './fonts.js';
-import { LOOK_KEYS, LOOKS } from './looks.js';
-import { addAsset, getAsset, saveMeme, uploadFont, userFonts } from './store.js';
-import { bindGestures } from './gestures.js';
-import { openExport } from './export.js';
+import { $, closest, context2d, esc, icon, pickFile, toast } from '../ui.ts';
+import { storage } from '../utils/storage.ts';
+import { uid } from '../utils/uid.ts';
+import { frame, History, newImage, newText } from './model.ts';
+import type { Doc, Layer, LayoutId, Meme, TextLayer, TextStyle } from './model.ts';
+import { hitTest, layerSize, render } from './render.ts';
+import { applyLayout, LAYOUTS, reflow } from './layouts.ts';
+import { FONTS, loadFont } from './fonts.ts';
+import { LOOK_KEYS, LOOKS } from './looks.ts';
+import type { Look } from './looks.ts';
+import { addAsset, getAsset, saveMeme, uploadFont, userFonts } from './store.ts';
+import { bindGestures } from './gestures.ts';
+import type { Point } from './gestures.ts';
+import { openExport } from './export.ts';
 
-const canvas = $('#canvas');
-const ctx = canvas.getContext('2d');
+type Tool = 'layout' | 'sticker' | 'size' | 'layers';
+type TextTab = 'looks' | 'font' | 'color' | 'edge' | 'shape';
+type Value = string | number | boolean;
+
+const canvas = $<HTMLCanvasElement>('#canvas');
+const ctx = context2d(canvas);
 const stage = $('#stage');
 const box = $('#selection');
 const panel = $('#panel');
-const textInput = $('#textInput');
+const textInput = $<HTMLTextAreaElement>('#textInput');
 
-let meme = null; // { id, name, doc }
-let history = null;
-let selectedId = null;
-let tool = 'layout';
-let textTab = 'looks';
+let meme: Meme | null = null;
+let history: History<Doc> | null = null;
+let selectedId: string | null = null;
+let tool: Tool = 'layout';
+let textTab: TextTab = 'looks';
 let view = { scale: 1, left: 0, top: 0 };
 let guides = { x: false, y: false };
 let queued = false;
-let saveTimer = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 export const isEditing = () => meme !== null;
-const doc = () => meme.doc;
-const selected = () => meme?.doc.layers.find(l => l.id === selectedId) ?? null;
+const doc = (): Doc => {
+  if (!meme) {
+    throw new Error('No meme is open');
+  }
+  return meme.doc;
+};
+const selected = (): Layer | null => meme?.doc.layers.find(l => l.id === selectedId) ?? null;
+const selectedText = (): TextLayer | null => {
+  const layer = selected();
+  return layer?.type === 'text' ? layer : null;
+};
+const ownLooks = (): Look[] => storage.get<Look[]>('looks') ?? [];
 
 /* ---------- Drawing ---------- */
 
@@ -73,7 +90,7 @@ function paint() {
 }
 
 /** Empty text spots and snap lines: on screen only, never in the exported picture. */
-function drawHints(scale, ox, oy) {
+function drawHints(scale: number, ox: number, oy: number) {
   ctx.setTransform(scale, 0, 0, scale, ox * scale, oy * scale);
   for (const layer of doc().layers) {
     if (layer.type === 'text' && !layer.text && !layer.hidden) {
@@ -118,7 +135,7 @@ function drawHints(scale, ox, oy) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-function boundsOf(layer) {
+function boundsOf(layer: Layer) {
   const size = layerSize(ctx, layer);
   if (layer.type === 'text' && !layer.text) {
     size.h = layer.maxH || layer.size * 1.3;
@@ -128,8 +145,8 @@ function boundsOf(layer) {
 
 function placeSelection() {
   const layer = selected();
-  box.hidden = !layer || layer.hidden;
-  if (box.hidden) {
+  box.hidden = !layer || !!layer.hidden;
+  if (!layer || layer.hidden) {
     return;
   }
   const { w, h } = boundsOf(layer);
@@ -139,15 +156,15 @@ function placeSelection() {
   box.style.height = `${ph}px`;
   box.style.transform = `translate(${view.left + layer.x * view.scale - pw / 2}px, ${view.top + layer.y * view.scale - ph / 2}px) rotate(${layer.rotate}deg)`;
   box.classList.toggle('is-locked', !!layer.locked);
-  $('[data-handle="width"]', box).hidden = layer.type !== 'text' || layer.sticker || !!layer.locked;
+  $('[data-handle="width"]', box).hidden = layer.type !== 'text' || !!layer.sticker || !!layer.locked;
   $('[data-handle="scale"]', box).hidden = !!layer.locked;
   $('[data-handle="remove"]', box).hidden = !!layer.locked;
 }
 
 /* ---------- Changes ---------- */
 
-function changed(key) {
-  if (history.commit(doc(), key)) {
+function changed(key?: string) {
+  if (history?.commit(doc(), key)) {
     scheduleSave();
   }
   updateBar();
@@ -155,13 +172,13 @@ function changed(key) {
 }
 
 function updateBar() {
-  $('#undo').disabled = !history.canUndo;
-  $('#redo').disabled = !history.canRedo;
+  $<HTMLButtonElement>('#undo').disabled = !history?.canUndo;
+  $<HTMLButtonElement>('#redo').disabled = !history?.canRedo;
 }
 
-function travel(direction) {
-  const next = history[direction]();
-  if (!next) {
+function travel(direction: 'undo' | 'redo') {
+  const next = history?.[direction]();
+  if (!next || !meme) {
     return;
   }
   meme.doc = next;
@@ -185,7 +202,7 @@ function thumbnail() {
   const scale = 320 / Math.max(w, h);
   small.width = Math.round(w * scale);
   small.height = Math.round(h * scale);
-  render(small.getContext('2d'), doc(), getAsset, scale);
+  render(context2d(small), doc(), getAsset, scale);
   return small.toDataURL('image/jpeg', 0.8);
 }
 
@@ -193,7 +210,7 @@ let saveFailed = false;
 
 async function save() {
   clearTimeout(saveTimer);
-  saveTimer = null;
+  saveTimer = undefined;
   if (!meme) {
     return;
   }
@@ -216,6 +233,9 @@ async function save() {
 }
 
 async function saveAsTemplate() {
+  if (!meme) {
+    return;
+  }
   try {
     await saveMeme({
       id: uid('template', Date.now().toString(36)),
@@ -234,12 +254,9 @@ async function saveAsTemplate() {
 
 /* ---------- Selection and layers ---------- */
 
-function select(id, { focus = false } = {}) {
+function select(id: string | null, { focus = false } = {}) {
   const same = id === selectedId;
   selectedId = id;
-  if (!id && tool === 'text') {
-    tool = 'layout';
-  }
   if (!same) {
     renderPanel();
   }
@@ -249,7 +266,7 @@ function select(id, { focus = false } = {}) {
   draw();
 }
 
-function addLayer(layer, options) {
+function addLayer(layer: Layer, options?: { focus: boolean }) {
   doc().layers.push(layer);
   changed();
   selectedId = null;
@@ -261,7 +278,7 @@ function addText() {
   addLayer(newText({ x: 500, y: doc().h / 2, w: 800, size, caps: true }), { focus: true });
 }
 
-function addSticker(emoji) {
+function addSticker(emoji: string) {
   const n = doc().layers.length % 5;
   addLayer(
     newText({
@@ -277,7 +294,7 @@ function addSticker(emoji) {
   );
 }
 
-export async function addImageLayer(file) {
+export async function addImageLayer(file: File): Promise<void> {
   try {
     const { id, ratio } = await addAsset(file);
     const w = Math.min(460, (doc().h * 0.6) / ratio);
@@ -307,9 +324,12 @@ async function changePhoto() {
 }
 
 function duplicate() {
-  const copy = structuredClone(selected());
+  const layer = selected();
+  if (!layer) {
+    return;
+  }
   // A copy is a free layer, not another holder of the layout's text slot.
-  ['slot', 'preset', 'was'].forEach(key => delete copy[key]);
+  const copy: Layer = { ...structuredClone(layer), slot: undefined, preset: undefined, was: undefined };
   addLayer({ ...copy, id: uid(copy.type), x: copy.x + 40, y: copy.y + 40 });
 }
 
@@ -326,7 +346,7 @@ function remove(id = selectedId) {
   renderPanel();
 }
 
-function reorder(id, by) {
+function reorder(id: string | null, by: number) {
   const layers = doc().layers;
   const from = layers.findIndex(l => l.id === id);
   const to = Math.max(0, Math.min(layers.length - 1, from + by));
@@ -352,19 +372,19 @@ const PALETTE = [
   '#8b5a2b'
 ];
 
-const swatches = (key, value, { none } = {}) => `
+const swatches = (key: string, value: string, { none }: { none?: string } = {}) => `
   <div class="swatches" role="group">
     ${none ? `<button class="swatch swatch-none" data-color="${key}" data-value="" aria-pressed="${!value}" aria-label="${none}"></button>` : ''}
     <label class="swatch swatch-custom" style="--c:${esc(value || '#888888')}"><input type="color" data-set="${key}" value="${esc(value || '#888888')}" aria-label="Pick any color"></label>
     ${PALETTE.map(c => `<button class="swatch" style="--c:${c}" data-color="${key}" data-value="${c}" aria-pressed="${c === value}" aria-label="${c}"></button>`).join('')}
   </div>`;
 
-const format = value => String(Math.round(value * 100) / 100);
+const format = (value: number) => String(Math.round(value * 100) / 100);
 
-const slider = (key, label, value, min, max, step = 1) => `
+const slider = (key: string, label: string, value: number, min: number, max: number, step = 1) => `
   <label class="slider"><span>${label}</span><input type="range" data-set="${key}" min="${min}" max="${max}" step="${step}" value="${value}"><output>${format(value)}</output></label>`;
 
-const choice = (key, value, options) => `
+const choice = (key: string, value: Value, options: [Value, string][]) => `
   <div class="segmented" role="group">${options
     .map(
       ([v, label]) =>
@@ -372,9 +392,9 @@ const choice = (key, value, options) => `
     )
     .join('')}</div>`;
 
-const field = (label, body) => `<div class="field"><h3>${label}</h3>${body}</div>`;
+const field = (label: string, body: string) => `<div class="field"><h3>${label}</h3>${body}</div>`;
 
-function lookPreview(style) {
+function lookPreview(style: TextStyle) {
   const css = [
     `font-family:'${esc(style.font)}'`,
     `color:${style.fill2 && !style.strokeWidth ? style.fill2 : style.fill}`,
@@ -389,9 +409,9 @@ function lookPreview(style) {
   return css.filter(Boolean).join(';');
 }
 
-const textTabs = {
+const textTabs: Record<TextTab, (layer: TextLayer) => string> = {
   looks: layer => {
-    const own = storage.get('looks') ?? [];
+    const own = ownLooks();
     return `<div class="looks">
       ${[...own, ...LOOKS]
         .map((look, i) => {
@@ -449,7 +469,7 @@ const textTabs = {
     ])}</div>`
 };
 
-const TEXT_TABS = [
+const TEXT_TABS: [TextTab, string][] = [
   ['looks', 'Looks'],
   ['font', 'Font'],
   ['color', 'Color'],
@@ -457,7 +477,7 @@ const TEXT_TABS = [
   ['shape', 'Shape']
 ];
 
-const layerActions = layer => `
+const layerActions = (layer: Layer) => `
   <div class="row">
     <button class="soft" data-act="duplicate">${icon('copy')}Duplicate</button>
     <button class="soft" data-act="front">${icon('front')}To front</button>
@@ -470,7 +490,7 @@ const STICKERS =
     ' '
   );
 
-const ASPECTS = [
+const ASPECTS: [string, string, number][] = [
   ['', 'Original', 1],
   ['1', 'Square', 1],
   ['0.8', 'Portrait 4:5', 0.8],
@@ -478,10 +498,10 @@ const ASPECTS = [
   ['1.7778', 'Wide 16:9', 1.7778]
 ];
 
-const layerName = layer =>
+const layerName = (layer: Layer) =>
   layer.type === 'text' ? layer.text || 'Empty text' : layer.type === 'image' ? 'Picture' : 'Layout shape';
 
-const tools = {
+const tools: Record<Tool, () => string> = {
   layout: () => `
     <div class="layouts">${LAYOUTS.map(l => `<button class="layout" data-layout="${l.id}" aria-pressed="${l.id === doc().layout}"><i class="lay lay-${l.id}" aria-hidden="true"><u></u><u></u><u></u></i><span>${l.name}</span></button>`).join('')}</div>
     <div class="row"><button class="soft" data-act="changePhoto">${icon('image')}${doc().photo.asset ? 'Change picture' : 'Add a background picture'}</button></div>`,
@@ -513,14 +533,15 @@ function renderPanel() {
     return;
   }
   const layer = selected();
-  const editingText = layer?.type === 'text' && !layer.sticker;
+  const text = selectedText();
+  const editingText = text && !text.sticker ? text : null;
   const keep = panel.dataset.view;
   const now = layer ? `${layer.id}:${textTab}` : tool;
   const scroll = panel.scrollTop;
 
   $('#textRow').hidden = !editingText;
-  if (editingText && textInput.value !== layer.text) {
-    textInput.value = layer.text;
+  if (editingText && textInput.value !== editingText.text) {
+    textInput.value = editingText.text;
   }
   $('#tabs').innerHTML = layer
     ? `<button class="tab-back" data-act="done" aria-label="Done with this layer">${icon('check')}</button>` +
@@ -528,7 +549,7 @@ function renderPanel() {
         ? TEXT_TABS.map(
             ([id, label]) => `<button data-tab="${id}" aria-pressed="${id === textTab}">${label}</button>`
           ).join('')
-        : `<strong>${layer.sticker ? 'Sticker' : layerName(layer)}</strong>`)
+        : `<strong>${text?.sticker ? 'Sticker' : layerName(layer)}</strong>`)
     : [
         ['layout', 'layout', 'Layout'],
         ['text', 'text', 'Text'],
@@ -543,7 +564,7 @@ function renderPanel() {
         .join('');
 
   if (editingText) {
-    panel.innerHTML = textTabs[textTab](layer) + (textTab === 'shape' ? layerActions(layer) : '');
+    panel.innerHTML = textTabs[textTab](editingText) + (textTab === 'shape' ? layerActions(editingText) : '');
   } else if (layer) {
     panel.innerHTML = `
       ${layerActions(layer)}
@@ -558,49 +579,59 @@ function renderPanel() {
   panel.scrollTop = keep === now ? scroll : 0;
 }
 
-function setValue(key, value) {
+/** Controls name the setting they change in the markup, so this is the one place types can't follow. */
+const assign = (target: object, key: string, value: Value) => Object.assign(target, { [key]: value });
+
+function setValue(key: string, value: Value) {
   if (key.startsWith('doc.')) {
-    doc()[key.slice(4)] = value;
+    assign(doc(), key.slice(4), value);
   } else {
     const layer = selected();
     if (!layer) {
       return;
     }
-    layer[key] = value;
-    if (key === 'size') {
+    assign(layer, key, value);
+    if (key === 'size' && layer.type === 'text') {
       layer.maxH = 0; // A size picked by hand beats shrink-to-fit.
     }
   }
 }
 
 panel.addEventListener('input', evt => {
-  const key = evt.target.dataset.set;
-  if (!key) {
+  const input = closest<HTMLInputElement>(evt, 'input[data-set]');
+  const key = input?.dataset.set;
+  if (!input || !key) {
     return;
   }
-  const value = evt.target.type === 'range' ? Number(evt.target.value) : evt.target.value;
-  setValue(key, value);
-  if (evt.target.type === 'range') {
-    evt.target.nextElementSibling.textContent = format(value);
+  if (input.type === 'range') {
+    setValue(key, input.valueAsNumber);
+    input.nextElementSibling?.replaceChildren(format(input.valueAsNumber));
   } else {
-    evt.target.parentElement.style.setProperty('--c', value);
+    setValue(key, input.value);
+    input.parentElement?.style.setProperty('--c', input.value);
   }
   changed(`${selectedId}:${key}`);
 });
 
-const acts = {
+const acts: Record<string, () => void> = {
   done: () => select(null),
   duplicate,
   remove: () => remove(),
   front: () => reorder(selectedId, Infinity),
   lock: () => {
-    selected().locked = !selected().locked;
-    changed();
-    renderPanel();
+    const layer = selected();
+    if (layer) {
+      layer.locked = !layer.locked;
+      changed();
+      renderPanel();
+    }
   },
   flip: () => {
-    selected().flip = !selected().flip;
-    changed();
+    const layer = selected();
+    if (layer?.type === 'image') {
+      layer.flip = !layer.flip;
+      changed();
+    }
   },
   blur: () => {
     doc().pad = 'blur';
@@ -629,61 +660,69 @@ const acts = {
     }
   },
   saveLook() {
-    const looks = storage.get('looks') ?? [];
-    const layer = selected();
-    looks.unshift({ name: `Mine ${looks.length + 1}`, style: Object.fromEntries(LOOK_KEYS.map(k => [k, layer[k]])) });
+    const layer = selectedText();
+    if (!layer) {
+      return;
+    }
+    const looks = ownLooks();
+    const style = Object.fromEntries(LOOK_KEYS.map(k => [k, layer[k]])) as unknown as TextStyle;
+    looks.unshift({ name: `Mine ${looks.length + 1}`, style });
     storage.set('looks', looks);
     renderPanel();
     toast('Look saved. It comes first in the list.');
   },
   clearLook() {
-    storage.set('looks', (storage.get('looks') ?? []).slice(1));
+    storage.set('looks', ownLooks().slice(1));
     renderPanel();
   }
 };
 
 $('#dock').addEventListener('click', evt => {
-  const button = evt.target.closest('button');
+  const button = closest(evt, 'button');
   if (!button || !meme) {
     return;
   }
   const d = button.dataset;
-  const byId = id => doc().layers.find(l => l.id === id);
+  const byId = (id: string) => doc().layers.find(l => l.id === id);
 
   if (d.act) {
-    acts[d.act]();
+    acts[d.act]?.();
   } else if (d.tool === 'text') {
     addText();
   } else if (d.tool) {
-    tool = d.tool;
+    tool = d.tool as Tool;
     renderPanel();
   } else if (d.tab) {
-    textTab = d.tab;
+    textTab = d.tab as TextTab;
     textInput.blur();
     renderPanel();
   } else if (d.look) {
-    const look = [...(storage.get('looks') ?? []), ...LOOKS][Number(d.look)];
-    Object.assign(selected(), look.style);
-    loadFont(look.style.font)?.then(draw);
+    const look = [...ownLooks(), ...LOOKS][Number(d.look)];
+    const layer = selectedText();
+    if (!look || !layer) {
+      return;
+    }
+    Object.assign(layer, look.style);
+    loadFont(look.style.font).then(draw);
     changed();
     renderPanel();
   } else if (d.font) {
     setValue('font', d.font);
-    loadFont(d.font)?.then(draw);
+    loadFont(d.font).then(draw);
     changed();
     renderPanel();
   } else if (d.color) {
-    setValue(d.color, d.value);
+    setValue(d.color, d.value ?? '');
     changed();
     renderPanel();
   } else if (d.choice) {
-    setValue(d.choice, d.choice === 'caps' ? d.value === 'true' : d.value);
+    setValue(d.choice, d.choice === 'caps' ? d.value === 'true' : (d.value ?? ''));
     changed();
     renderPanel();
   } else if (d.sticker) {
     addSticker(d.sticker);
   } else if (d.layout) {
-    applyLayout(doc(), d.layout);
+    applyLayout(doc(), d.layout as LayoutId);
     loadFonts();
     changed();
     renderPanel();
@@ -701,8 +740,11 @@ $('#dock').addEventListener('click', evt => {
   } else if (d.down) {
     reorder(d.down, -1);
   } else if (d.hide || d.lock) {
-    const layer = byId(d.hide ?? d.lock);
+    const layer = byId(d.hide ?? d.lock ?? '');
     const key = d.hide ? 'hidden' : 'locked';
+    if (!layer) {
+      return;
+    }
     layer[key] = !layer[key];
     changed();
     renderPanel();
@@ -710,7 +752,7 @@ $('#dock').addEventListener('click', evt => {
 });
 
 textInput.addEventListener('input', () => {
-  const layer = selected();
+  const layer = selectedText();
   if (layer) {
     layer.text = textInput.value;
     changed(`${layer.id}:text`);
@@ -719,12 +761,12 @@ textInput.addEventListener('input', () => {
 
 /* ---------- Touch, mouse, keyboard ---------- */
 
-const toDoc = (x, y) => {
+const toDoc = (x: number, y: number): Point => {
   const room = stage.getBoundingClientRect();
   return { x: (x - room.left - view.left) / view.scale, y: (y - room.top - view.top) / view.scale };
 };
 
-bindGestures(stage, box, {
+bindGestures(stage, {
   toDoc,
   selected,
   pick(point) {
@@ -734,7 +776,7 @@ bindGestures(stage, box, {
         return false;
       }
       if (l.type === 'text' && !l.text) {
-        return hitTest(ctx, { ...l, type: 'rect', h: boundsOf(l).h }, point.x, point.y);
+        return hitTest(ctx, { ...l, type: 'rect', h: boundsOf(l).h, radius: 0 }, point.x, point.y);
       }
       return hitTest(ctx, l, point.x, point.y, slack);
     });
@@ -758,17 +800,23 @@ bindGestures(stage, box, {
     changed();
     renderPanel();
   },
-  remove
+  remove: () => remove()
 });
 
 document.addEventListener('keydown', evt => {
-  if (!meme || evt.target.closest('input, textarea, dialog')) {
+  if (!meme || closest(evt, 'input, textarea, dialog')) {
     return;
   }
   const mod = evt.metaKey || evt.ctrlKey;
   const layer = selected();
   const step = evt.shiftKey ? 20 : 4;
-  const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[evt.key];
+  const arrows: Record<string, [number, number]> = {
+    ArrowLeft: [-step, 0],
+    ArrowRight: [step, 0],
+    ArrowUp: [0, -step],
+    ArrowDown: [0, step]
+  };
+  const nudge = arrows[evt.key];
 
   if (mod && evt.key.toLowerCase() === 'z') {
     travel(evt.shiftKey ? 'redo' : 'undo');
@@ -793,6 +841,9 @@ document.addEventListener('keydown', evt => {
 $('#undo').addEventListener('click', () => travel('undo'));
 $('#redo').addEventListener('click', () => travel('redo'));
 $('#export').addEventListener('click', () => {
+  if (!meme) {
+    return;
+  }
   textInput.blur();
   openExport(meme, { onMark: () => changed('mark'), onTemplate: saveAsTemplate });
 });
@@ -802,6 +853,9 @@ new ResizeObserver(draw).observe(stage);
 /* The iPhone keyboard covers the page instead of resizing it, so size the editor to what's visible. */
 const viewport = window.visualViewport;
 const fitViewport = () => {
+  if (!viewport) {
+    return;
+  }
   const root = document.documentElement;
   root.style.setProperty('--vh', `${viewport.height}px`);
   root.style.setProperty('--vtop', `${viewport.offsetTop}px`);
@@ -820,15 +874,11 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- Open and close ---------- */
 
 function loadFonts() {
-  const fonts = new Set(
-    doc()
-      .layers.filter(l => l.font)
-      .map(l => l.font)
-  );
+  const fonts = new Set(doc().layers.flatMap(l => (l.type === 'text' ? [l.font] : [])));
   return Promise.all([...fonts].map(loadFont)).then(draw);
 }
 
-export function openEditor(next) {
+export function openEditor(next: Meme): void {
   meme = next;
   history = new History(meme.doc);
   selectedId = null;
@@ -842,7 +892,7 @@ export function openEditor(next) {
   draw();
 }
 
-export async function closeEditor() {
+export async function closeEditor(): Promise<void> {
   textInput.blur();
   if (saveTimer) {
     await save();

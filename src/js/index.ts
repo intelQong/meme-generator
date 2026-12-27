@@ -1,39 +1,55 @@
-import { $, esc, icon, imageFrom, pickFile, toast } from './ui.js';
-import { storage } from './utils/storage.js';
-import { uid } from './utils/uid.js';
-import { addAsset, deleteMeme, listMemes, openMeme, restoreFonts } from './editor/store.js';
-import { fetchOnline, merge, search } from './editor/templates.js';
-import { applyLayout } from './editor/layouts.js';
-import { addImageLayer, closeEditor, isEditing, openEditor } from './editor/editor.js';
+import { $, closest, context2d, esc, icon, imageFrom, pickFile, toast, toBlob } from './ui.ts';
+import { storage } from './utils/storage.ts';
+import { uid } from './utils/uid.ts';
+import { addAsset, deleteMeme, listMemes, openMeme, restoreFonts } from './editor/store.ts';
+import { fetchOnline, merge, search } from './editor/templates.ts';
+import type { SavedMeme } from './editor/store.ts';
+import type { Template } from './editor/templates-data.ts';
+import type { Doc, TextArea } from './editor/model.ts';
+import { applyLayout } from './editor/layouts.ts';
+import { addImageLayer, closeEditor, isEditing, openEditor } from './editor/editor.ts';
 
 let templates = merge([]);
 let filter = 'all';
-let mine = [];
+let mine: SavedMeme[] = [];
 
-const favorites = new Set(storage.get('favorites') ?? []);
-const recent = storage.get('recent') ?? [];
+const searchInput = $<HTMLInputElement>('#search');
+
+const favorites = new Set(storage.get<string[]>('favorites') ?? []);
+const recent = storage.get<string[]>('recent') ?? [];
 
 /* ---------- Starting a meme ---------- */
 
-function newDoc({ ratio, asset = null, boxes = null, layout = 'classic', bg }) {
-  const doc = {
+interface NewDoc {
+  ratio: number;
+  asset?: string;
+  boxes?: TextArea[];
+  bg?: string;
+}
+
+function newDoc({ ratio, asset, boxes, bg }: NewDoc): Doc {
+  const doc: Doc = {
     v: 1,
+    layout: 'classic',
+    h: 1000 * ratio,
+    bg: '#ffffff',
+    bar: null,
     ratio,
-    boxes,
+    boxes: boxes ?? null,
     aspect: null,
     pad: '#ffffff',
     mark: '',
     layers: [],
-    photo: { asset, x: 0, y: 0, w: 1000, h: 1000 * ratio }
+    photo: { asset: asset ?? null, x: 0, y: 0, w: 1000, h: 1000 * ratio }
   };
-  applyLayout(doc, layout);
+  applyLayout(doc, doc.layout);
   if (bg) {
     doc.bg = bg;
   }
   return doc;
 }
 
-function edit(doc, name, id = uid('meme', Date.now().toString(36))) {
+function edit(doc: Doc, name: string, id = uid('meme', Date.now().toString(36))) {
   $('#home').hidden = true;
   $('#editor').hidden = false;
   if (location.hash !== '#edit') {
@@ -42,7 +58,13 @@ function edit(doc, name, id = uid('meme', Date.now().toString(36))) {
   openEditor({ id, doc, name });
 }
 
-async function startFromBlob(blob, { name = 'My meme', boxes, texts } = {}) {
+interface StartOptions {
+  name?: string;
+  boxes?: TextArea[];
+  texts?: string[];
+}
+
+async function startFromBlob(blob: Blob, { name = 'My meme', boxes, texts }: StartOptions = {}) {
   let asset;
   try {
     asset = await addAsset(blob);
@@ -52,11 +74,19 @@ async function startFromBlob(blob, { name = 'My meme', boxes, texts } = {}) {
     return;
   }
   const doc = newDoc({ ratio: asset.ratio, asset: asset.id, boxes });
-  texts?.forEach((text, i) => doc.layers[i] && (doc.layers[i].text = text));
+  texts?.forEach((text, i) => {
+    const layer = doc.layers[i];
+    if (layer?.type === 'text') {
+      layer.text = text;
+    }
+  });
   edit(doc, name);
 }
 
-async function startFromTemplate(template, texts) {
+async function startFromTemplate(template: Template | undefined, texts?: string[]) {
+  if (!template) {
+    return;
+  }
   document.body.classList.add('busy');
   try {
     const res = await fetch(template.url);
@@ -78,7 +108,7 @@ async function startFromTemplate(template, texts) {
   }
 }
 
-async function startFromSaved(id) {
+async function startFromSaved(id: string) {
   try {
     const record = await openMeme(id);
     // Opening a saved template starts a fresh copy; opening a meme continues it.
@@ -91,7 +121,7 @@ async function startFromSaved(id) {
 
 /* ---------- Home ---------- */
 
-const tile = t => `
+const tile = (t: Template) => `
   <li class="tile">
     <button class="tile-open" data-template="${esc(t.id)}">
       <img src="${esc(t.url)}" alt="" loading="lazy" decoding="async" ${t.id.startsWith('online') ? 'crossorigin="anonymous"' : ''}>
@@ -101,12 +131,12 @@ const tile = t => `
   </li>`;
 
 function renderTemplates() {
-  const query = $('#search').value;
+  const query = searchInput.value;
   let list = templates;
   if (filter === 'favorites') {
     list = list.filter(t => favorites.has(t.id));
   } else if (filter === 'recent') {
-    list = recent.map(id => templates.find(t => t.id === id)).filter(Boolean);
+    list = recent.flatMap(id => templates.find(t => t.id === id) ?? []);
   }
   list = search(list, query);
   $('#templates').innerHTML = list.map(tile).join('');
@@ -122,7 +152,7 @@ function renderTemplates() {
 }
 
 function renderNew() {
-  const fresh = templates.filter(t => t.isNew).sort((a, b) => a.isNew - b.isNew);
+  const fresh = templates.filter(t => t.isNew).sort((a, b) => (a.isNew ?? 0) - (b.isNew ?? 0));
   $('#newTemplates').innerHTML = fresh.map(tile).join('');
 }
 
@@ -148,9 +178,12 @@ async function renderMine() {
     .join('');
 }
 
-async function removeMine(id) {
+function removeMine(id: string) {
   // Hide first, delete for real only once the chance to undo has passed.
   const li = $(`[data-mine="${CSS.escape(id)}"]`).closest('li');
+  if (!li) {
+    return;
+  }
   li.hidden = true;
   const pending = setTimeout(async () => {
     await deleteMeme(id).catch(console.error);
@@ -167,7 +200,7 @@ async function removeMine(id) {
   });
 }
 
-const starters = {
+const starters: Record<string, () => void> = {
   async photo() {
     const file = await pickFile('image/*');
     if (file) {
@@ -189,7 +222,7 @@ const starters = {
     edit(newDoc({ ratio: 1, bg: '#ffd60a' }), 'Blank meme');
   },
   link() {
-    $('#linkDialog').showModal();
+    $<HTMLDialogElement>('#linkDialog').showModal();
   },
   hero() {
     startFromTemplate(
@@ -200,7 +233,7 @@ const starters = {
 };
 
 $('#home').addEventListener('click', evt => {
-  const button = evt.target.closest('button');
+  const button = closest(evt, 'button');
   if (!button) {
     return;
   }
@@ -209,11 +242,13 @@ $('#home').addEventListener('click', evt => {
   if (template) {
     startFromTemplate(templates.find(t => t.id === template));
   } else if (fav) {
-    favorites[favorites.has(fav) ? 'delete' : 'add'](fav);
+    if (!favorites.delete(fav)) {
+      favorites.add(fav);
+    }
     storage.set('favorites', [...favorites]);
     document
       .querySelectorAll(`[data-fav="${CSS.escape(fav)}"]`)
-      .forEach(b => b.setAttribute('aria-pressed', favorites.has(fav)));
+      .forEach(b => b.setAttribute('aria-pressed', String(favorites.has(fav))));
     if (filter === 'favorites') {
       renderTemplates();
     }
@@ -223,10 +258,10 @@ $('#home').addEventListener('click', evt => {
     removeMine(deleteId);
   } else if (chip) {
     filter = chip;
-    document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b === button));
+    document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
     renderTemplates();
   } else if (start) {
-    starters[start]();
+    starters[start]?.();
   }
 });
 
@@ -234,7 +269,7 @@ $('#home').addEventListener('click', evt => {
 
 $('#linkForm').addEventListener('submit', async evt => {
   evt.preventDefault();
-  const url = $('#linkInput').value.trim();
+  const url = $<HTMLInputElement>('#linkInput').value.trim();
   const error = $('#linkError');
   error.hidden = true;
   try {
@@ -243,8 +278,8 @@ $('#linkForm').addEventListener('submit', async evt => {
     if (!res.ok || !blob.type.startsWith('image/')) {
       throw new Error('Not a picture');
     }
-    $('#linkDialog').close();
-    $('#linkForm').reset();
+    $<HTMLDialogElement>('#linkDialog').close();
+    $<HTMLFormElement>('#linkForm').reset();
     startFromBlob(blob);
   } catch {
     error.textContent =
@@ -255,51 +290,50 @@ $('#linkForm').addEventListener('submit', async evt => {
 
 /* ---------- Webcam (computers) ---------- */
 
+const cameraDialog = $<HTMLDialogElement>('#cameraDialog');
+const cameraVideo = $<HTMLVideoElement>('#cameraVideo');
+
 async function openCamera() {
-  const dialog = $('#cameraDialog');
-  const video = $('#cameraVideo');
   try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 } } });
-    dialog.showModal();
-    await video.play();
+    cameraVideo.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 } } });
+    cameraDialog.showModal();
+    await cameraVideo.play();
   } catch (err) {
     console.error(err);
     toast('No camera available. Check that one is connected and allowed for this site.');
   }
 }
 
-$('#cameraDialog').addEventListener('close', () => {
-  $('#cameraVideo')
-    .srcObject?.getTracks()
-    .forEach(track => track.stop());
-  $('#cameraVideo').srcObject = null;
+cameraDialog.addEventListener('close', () => {
+  if (cameraVideo.srcObject instanceof MediaStream) {
+    cameraVideo.srcObject.getTracks().forEach(track => track.stop());
+  }
+  cameraVideo.srcObject = null;
 });
 
-$('#cameraShoot').addEventListener('click', () => {
-  const video = $('#cameraVideo');
+$('#cameraShoot').addEventListener('click', async () => {
   const canvas = document.createElement('canvas');
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext('2d').drawImage(video, 0, 0);
-  canvas.toBlob(
-    blob => {
-      $('#cameraDialog').close();
-      startFromBlob(blob);
-    },
-    'image/jpeg',
-    0.92
-  );
+  canvas.width = cameraVideo.videoWidth;
+  canvas.height = cameraVideo.videoHeight;
+  context2d(canvas).drawImage(cameraVideo, 0, 0);
+  const photo = await toBlob(canvas, 'image/jpeg', 0.92);
+  cameraDialog.close();
+  if (photo) {
+    startFromBlob(photo);
+  } else {
+    toast("The photo didn't come through. Try again.");
+  }
 });
 
 document.addEventListener('click', evt => {
-  if (evt.target.closest('[data-close]')) {
-    evt.target.closest('dialog').close();
+  if (closest(evt, '[data-close]')) {
+    closest<HTMLDialogElement>(evt, 'dialog')?.close();
   }
 });
 
 /* ---------- Drop and paste ---------- */
 
-const receive = file => (isEditing() ? addImageLayer(file) : startFromBlob(file));
+const receive = (file: File) => (isEditing() ? addImageLayer(file) : startFromBlob(file));
 
 document.addEventListener('dragover', evt => evt.preventDefault());
 document.addEventListener('drop', evt => {
@@ -334,7 +368,7 @@ window.addEventListener('popstate', () => {
 });
 
 $('#back').addEventListener('click', () => history.back());
-$('#search').addEventListener('input', renderTemplates);
+searchInput.addEventListener('input', renderTemplates);
 
 /* ---------- Boot ---------- */
 

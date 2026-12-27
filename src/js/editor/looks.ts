@@ -1,5 +1,12 @@
+import type { TextStyle } from './model.ts';
+
+export interface Look {
+  name: string;
+  style: TextStyle;
+}
+
 /** Ready-made text looks. Each one resets every style property, so switching never leaves leftovers. */
-const base = {
+const base: TextStyle = {
   font: 'Anton',
   fill: '#ffffff',
   fill2: '',
@@ -13,9 +20,9 @@ const base = {
   lineHeight: 1.12
 };
 
-export const LOOK_KEYS = Object.keys(base);
+export const LOOK_KEYS = Object.keys(base) as (keyof TextStyle)[];
 
-export const LOOKS = [
+const VARIATIONS: { name: string; style: Partial<TextStyle> }[] = [
   { name: 'Classic', style: { strokeWidth: 14, caps: true } },
   { name: 'Plain', style: { font: 'Inter', fill: '#111111', accent: '#d6002f', lineHeight: 1.2 } },
   { name: 'Subtitle', style: { font: 'Roboto', fill: '#ffe94a', accent: '#ffffff', strokeWidth: 9, shadow: 'soft' } },
@@ -51,6 +58,8 @@ export const LOOKS = [
     style: { font: 'Special Elite', fill: '#1b1b1b', bg: '#f4f4f0', accent: '#b00020', lineHeight: 1.25 }
   },
   { name: 'Epic', style: { font: 'Cinzel', fill: '#ffffff', fill2: '#b9c4d6', shadow: 'soft', caps: true } }
-].map(look => ({ name: look.name, style: { ...base, ...look.style } }));
+];
 
-export const lookStyle = name => LOOKS.find(look => look.name === name).style;
+export const LOOKS: Look[] = VARIATIONS.map(look => ({ name: look.name, style: { ...base, ...look.style } }));
+
+export const lookStyle = (name: string): TextStyle => LOOKS.find(look => look.name === name)?.style ?? base;

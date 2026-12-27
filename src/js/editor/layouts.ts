@@ -1,21 +1,37 @@
-import { DOC_WIDTH, newRect, newText } from './model.js';
-import { layoutText } from './text-layout.js';
-import { lookStyle } from './looks.js';
+import { DOC_WIDTH, newRect, newText } from './model.ts';
+import type { Doc, Layer, LayoutId, Photo, RectLayer, Slot, TextArea, TextLayer } from './model.ts';
+import { layoutText } from './text-layout.ts';
+import type { Measurer } from './text-layout.ts';
+import { lookStyle } from './looks.ts';
 
 /**
  * Meme layouts. Each returns the canvas, the picture's place and "slot" text layers.
  * `r` is the picture's height divided by its width.
  */
-const slot = (n, look, props) => newText({ ...lookStyle(look), slot: n, ...props });
-const deco = props => newRect({ deco: true, ...props });
+interface Built {
+  h: number;
+  bg: string;
+  bar?: { top: number; bottom: number };
+  photo: Omit<Photo, 'asset'>;
+  layers: Layer[];
+}
 
-export const LAYOUTS = [
+interface Layout {
+  id: LayoutId;
+  name: string;
+  build(r: number, boxes: TextArea[] | null): Built;
+}
+
+const slot = (n: Slot, look: string, props: Partial<TextLayer>) => newText({ ...lookStyle(look), slot: n, ...props });
+const deco = (props: Pick<RectLayer, 'x' | 'y' | 'w' | 'h'> & Partial<RectLayer>) => newRect({ deco: true, ...props });
+
+export const LAYOUTS: Layout[] = [
   {
     id: 'classic',
     name: 'Classic',
     build(r, boxes) {
       const h = DOC_WIDTH * r;
-      const areas = boxes ?? [
+      const areas: TextArea[] = boxes ?? [
         [0.02, 0.02, 0.96, Math.min(0.3, 0.2 / r)],
         [0.02, 1 - Math.min(0.3, 0.2 / r) - 0.02, 0.96, Math.min(0.3, 0.2 / r)]
       ];
@@ -186,15 +202,20 @@ export const LAYOUTS = [
 ];
 
 /** Switch layout, carrying typed text across and keeping added layers in place over the picture. */
-export function applyLayout(doc, id) {
+export function applyLayout(doc: Doc, id: LayoutId): Doc {
   const layout = LAYOUTS.find(l => l.id === id);
+  if (!layout) {
+    throw new Error(`Unknown layout ${id}`);
+  }
   const built = layout.build(doc.ratio, id === 'classic' ? doc.boxes : null);
-  const old = doc.photo ?? { x: 0, y: 0, w: DOC_WIDTH };
+  const old = doc.photo;
   const k = built.photo.w / old.w;
 
   // `was` remembers the slot a text came from, so switching back restores it.
-  const origin = l => l.slot ?? l.was;
-  const typed = doc.layers.filter(l => origin(l) != null && l.text && !(l.preset && l.preset === l.text));
+  const origin = (l: Layer) => l.slot ?? l.was;
+  const typed = doc.layers.filter(
+    (l): l is TextLayer => l.type === 'text' && origin(l) != null && !!l.text && l.preset !== l.text
+  );
   const extras = doc.layers.filter(l => origin(l) == null && !l.deco);
 
   for (const layer of built.layers) {
@@ -209,31 +230,33 @@ export function applyLayout(doc, id) {
   }
   // Text with no slot in the new layout becomes an ordinary layer instead of vanishing.
   const orphans = typed.map(l => ({ ...l, was: origin(l), slot: undefined, preset: undefined }));
-  const moved = [...orphans, ...extras].map(layer => ({
-    ...layer,
-    x: built.photo.x + (layer.x - old.x) * k,
-    y: built.photo.y + (layer.y - old.y) * k,
-    w: layer.w * k,
-    ...(layer.type === 'text' ? { size: layer.size * k, maxH: layer.maxH * k } : { h: layer.h * k })
-  }));
+  const moved = [...orphans, ...extras].map((layer): Layer => {
+    const place = {
+      x: built.photo.x + (layer.x - old.x) * k,
+      y: built.photo.y + (layer.y - old.y) * k,
+      w: layer.w * k
+    };
+    return layer.type === 'text'
+      ? { ...layer, ...place, size: layer.size * k, maxH: layer.maxH * k }
+      : { ...layer, ...place, h: layer.h * k };
+  });
 
-  Object.assign(doc, {
+  return Object.assign(doc, {
     layout: id,
     h: built.h,
     bg: built.bg,
     bar: built.bar ?? null,
-    photo: { ...built.photo, asset: doc.photo?.asset ?? null },
+    photo: { ...built.photo, asset: doc.photo.asset },
     layers: [...built.layers, ...moved]
   });
-  return doc;
 }
 
 /** In caption-style layouts the bar grows with its text and pushes the picture down. */
-export function reflow(ctx, doc) {
+export function reflow(ctx: Measurer, doc: Doc): void {
   if (!doc.bar) {
     return;
   }
-  const caption = doc.layers.find(l => l.slot === 0);
+  const caption = doc.layers.find((l): l is TextLayer => l.type === 'text' && l.slot === 0);
   if (!caption) {
     return;
   }

@@ -31,17 +31,17 @@ There are no accounts and no tracking code. Your photos, drafts and fonts stay o
 
 ## Development
 
-Plain HTML, CSS and JavaScript with no runtime dependencies, built with [Parcel](https://parceljs.org/). One [canvas](https://developer.mozilla.org/docs/Web/API/Canvas_API) renderer draws both the preview and the exported file, so they always match.
+HTML, CSS and strict TypeScript with no runtime dependencies, built with [Parcel](https://parceljs.org/). One [canvas](https://developer.mozilla.org/docs/Web/API/Canvas_API) renderer draws both the preview and the exported file, so they always match.
 
 | Where | What |
 | --- | --- |
-| `src/js/index.js` | Home screen: templates, search, drafts |
-| `src/js/editor/editor.js` | Editor screen and tools |
-| `src/js/editor/gestures.js` | Drag, pinch and rotate |
-| `src/js/editor/render.js` | Drawing the meme |
-| `src/js/editor/layouts.js` | Classic, caption bar, poster and other layouts |
-| `src/js/editor/looks.js` | Ready-made text looks |
-| `src/js/editor/templates-data.js` | Built-in templates, search words and text positions |
+| `src/js/index.ts` | Home screen: templates, search, drafts |
+| `src/js/editor/editor.ts` | Editor screen and tools |
+| `src/js/editor/gestures.ts` | Drag, pinch and rotate |
+| `src/js/editor/render.ts` | Drawing the meme |
+| `src/js/editor/layouts.ts` | Classic, caption bar, poster and other layouts |
+| `src/js/editor/looks.ts` | Ready-made text looks |
+| `src/js/editor/templates-data.ts` | Built-in templates, search words and text positions |
 
 ### Prerequisites
 
@@ -77,12 +77,13 @@ This will start the development server and open the application in your default 
 ### Adding a template
 
 1. Put the picture in `src/assets/meme-templates`.
-2. Add an entry to `LOCAL` in `src/js/editor/templates-data.js` with a name and words that describe the picture.
+2. Add an entry to `LOCAL` in `src/js/editor/templates-data.ts` with a name and words that describe the picture.
 3. Optionally add `boxes` to place the text, and `isNew` to show it under "New this month".
 
 ### Tests
 
 ```sh
+npm run typecheck
 npm run lint
 npm test
 ```
@@ -109,7 +110,9 @@ This will build the application first and then deploy it to GitHub Pages in the 
 
 ## Credits
 
-Based on [Meme Generator](https://github.com/georapbox/meme-generator) by George Raptis. Popular templates come from [Imgflip](https://imgflip.com/). Each font's license sits beside it in `src/assets/fonts`.
+Made by [intelQong](https://github.com/intelQong/meme-generator).
+
+Built on [Meme Generator](https://github.com/georapbox/meme-generator) by George Raptis. Popular templates come from [Imgflip](https://imgflip.com/). Each font's license sits beside it in `src/assets/fonts`.
 
 Many meme templates are film stills or photos that belong to their owners. The license below covers the code, not those pictures.
 

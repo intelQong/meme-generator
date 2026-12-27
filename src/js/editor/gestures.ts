@@ -1,27 +1,50 @@
+import type { Layer } from './model.ts';
+import { closest } from '../ui.ts';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** What the touch code needs from the editor. */
+export interface GestureHost {
+  toDoc(x: number, y: number): Point;
+  selected(): Layer | null;
+  pick(point: Point): Layer | null;
+  select(id: string | null): void;
+  edit(): void;
+  snap(layer: Layer): void;
+  moved(): void;
+  finished(): void;
+  remove(): void;
+}
+
+type Drag = { mode: 'move' | 'scale' | 'width'; layer: Layer; point: Point };
+type Pinch = { mode: 'pinch'; layer: Layer; dist: number; angle: number; mid: Point };
+
 const TAP_SLOP = 6; // px a finger may wander and still count as a tap
 
 /** One finger moves, two fingers resize and turn, handles do the same for a mouse. */
-export function bindGestures(stage, box, app) {
-  const pointers = new Map();
-  let mode = null;
-  let start = null;
+export function bindGestures(stage: HTMLElement, app: GestureHost): void {
+  const pointers = new Map<number, Point>();
+  let start: Drag | Pinch | null = null;
   let travelled = false;
   let tappedSelected = false;
 
-  const snapshot = layer => ({ ...layer });
+  const snapshot = (layer: Layer): Layer => ({ ...layer });
 
-  const applyScale = (layer, from, factor) => {
+  const applyScale = (layer: Layer, from: Layer, factor: number) => {
     const k = Math.max(0.05, factor);
     layer.w = Math.max(30, from.w * k);
-    if (layer.type === 'text') {
+    if (layer.type === 'text' && from.type === 'text') {
       layer.size = Math.max(14, Math.min(600, from.size * k));
       layer.maxH = from.maxH * k;
-    } else {
+    } else if (layer.type !== 'text' && from.type !== 'text') {
       layer.h = Math.max(30, from.h * k);
     }
   };
 
-  const turn = (layer, degrees) => {
+  const turn = (layer: Layer, degrees: number) => {
     const wrapped = ((((degrees + 180) % 360) + 360) % 360) - 180;
     const square = Math.round(wrapped / 90) * 90;
     // Settle onto straight angles, which are nearly always what's meant.
@@ -30,13 +53,13 @@ export function bindGestures(stage, box, app) {
 
   const beginPinch = () => {
     const layer = app.selected();
-    if (!layer || layer.locked) {
-      mode = null;
+    const [a, b] = [...pointers.values()];
+    if (!layer || layer.locked || !a || !b) {
+      start = null;
       return;
     }
-    const [a, b] = [...pointers.values()];
-    mode = 'pinch';
     start = {
+      mode: 'pinch',
       layer: snapshot(layer),
       dist: Math.hypot(b.x - a.x, b.y - a.y) || 1,
       angle: Math.atan2(b.y - a.y, b.x - a.x),
@@ -48,7 +71,7 @@ export function bindGestures(stage, box, app) {
     if (evt.button > 0 || pointers.size >= 2) {
       return;
     }
-    const handle = evt.target.closest?.('[data-handle]')?.dataset.handle;
+    const handle = closest(evt, '[data-handle]')?.dataset.handle;
     if (handle === 'remove') {
       return;
     }
@@ -65,17 +88,16 @@ export function bindGestures(stage, box, app) {
     tappedSelected = false;
     const point = app.toDoc(evt.clientX, evt.clientY);
 
-    if (handle) {
-      mode = handle;
-      start = { layer: snapshot(app.selected()), point };
+    const current = app.selected();
+    if ((handle === 'scale' || handle === 'width') && current) {
+      start = { mode: handle, layer: snapshot(current), point };
       return;
     }
 
     const hit = app.pick(point);
-    tappedSelected = !!hit && hit.id === app.selected()?.id;
+    tappedSelected = !!hit && hit.id === current?.id;
     app.select(hit?.id ?? null);
-    mode = hit ? 'move' : null;
-    start = hit && { layer: snapshot(hit), point };
+    start = hit && { mode: 'move', layer: snapshot(hit), point };
   });
 
   stage.addEventListener('pointermove', evt => {
@@ -91,27 +113,30 @@ export function bindGestures(stage, box, app) {
     pointer.y = evt.clientY;
 
     const layer = app.selected();
-    if (!mode || !layer) {
+    if (!start || !layer) {
       return;
     }
     const from = start.layer;
     const point = app.toDoc(evt.clientX, evt.clientY);
 
-    if (mode === 'move') {
+    if (start.mode === 'move') {
       layer.x = from.x + point.x - start.point.x;
       layer.y = from.y + point.y - start.point.y;
       app.snap(layer);
-    } else if (mode === 'scale') {
+    } else if (start.mode === 'scale') {
       const was = { x: start.point.x - from.x, y: start.point.y - from.y };
       const now = { x: point.x - from.x, y: point.y - from.y };
       applyScale(layer, from, Math.hypot(now.x, now.y) / (Math.hypot(was.x, was.y) || 1));
       turn(layer, from.rotate + ((Math.atan2(now.y, now.x) - Math.atan2(was.y, was.x)) * 180) / Math.PI);
-    } else if (mode === 'width') {
+    } else if (start.mode === 'width') {
       const angle = (from.rotate * Math.PI) / 180;
       const along = (point.x - start.point.x) * Math.cos(angle) + (point.y - start.point.y) * Math.sin(angle);
       layer.w = Math.max(60, from.w + along * 2);
-    } else if (mode === 'pinch' && pointers.size === 2) {
+    } else if (start.mode === 'pinch') {
       const [a, b] = [...pointers.values()];
+      if (!a || !b) {
+        return;
+      }
       const mid = app.toDoc((a.x + b.x) / 2, (a.y + b.y) / 2);
       applyScale(layer, from, Math.hypot(b.x - a.x, b.y - a.y) / start.dist);
       turn(layer, from.rotate + ((Math.atan2(b.y - a.y, b.x - a.x) - start.angle) * 180) / Math.PI);
@@ -121,26 +146,26 @@ export function bindGestures(stage, box, app) {
     app.moved();
   });
 
-  const end = evt => {
+  const end = (evt: PointerEvent) => {
     if (!pointers.delete(evt.pointerId)) {
       return;
     }
     if (pointers.size) {
       // Lifting one finger of two shouldn't make the layer jump to the other.
-      mode = null;
+      start = null;
       return;
     }
     if (travelled) {
       app.finished();
     }
-    mode = null;
+    start = null;
   };
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', end);
 
   // iPhones only open the keyboard from a real tap event, so focus here and not on pointerup.
   stage.addEventListener('click', evt => {
-    if (evt.target.closest?.('[data-handle="remove"]')) {
+    if (closest(evt, '[data-handle="remove"]')) {
       app.remove();
       return;
     }

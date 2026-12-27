@@ -1,8 +1,21 @@
-import { frame } from './model.js';
-import { characters, layoutText } from './text-layout.js';
+import { frame } from './model.ts';
+import type { Doc, Layer, TextLayer } from './model.ts';
+import { characters, layoutText } from './text-layout.ts';
+import type { Line, Measurer } from './text-layout.ts';
+import { context2d } from '../ui.ts';
+
+type GetAsset = (id: string) => HTMLImageElement | undefined;
+
+interface Glyph {
+  text: string;
+  hot: boolean;
+  x: number;
+  y: number;
+  angle: number;
+}
 
 /** One renderer draws both the live preview and the exported file, so they always match. */
-export function render(ctx, doc, getAsset, scale) {
+export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAsset, scale: number): void {
   const { w, h, ox, oy } = frame(doc);
 
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -10,7 +23,7 @@ export function render(ctx, doc, getAsset, scale) {
   ctx.fillStyle = doc.aspect && doc.pad !== 'blur' ? doc.pad : doc.bg;
   ctx.fillRect(0, 0, w, h);
 
-  const photo = doc.photo && getAsset(doc.photo.asset);
+  const photo = doc.photo.asset && getAsset(doc.photo.asset);
 
   if (doc.aspect && doc.pad === 'blur' && photo) {
     drawBlurred(ctx, photo, w, h);
@@ -36,11 +49,11 @@ export function render(ctx, doc, getAsset, scale) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-export function layerSize(ctx, layer) {
+export function layerSize(ctx: Measurer, layer: Layer): { w: number; h: number } {
   return layer.type === 'text' ? { w: layer.w, h: layoutText(ctx, layer).height } : { w: layer.w, h: layer.h };
 }
 
-export function hitTest(ctx, layer, px, py, slack = 0) {
+export function hitTest(ctx: Measurer, layer: Layer, px: number, py: number, slack = 0): boolean {
   const size = layerSize(ctx, layer);
   const angle = (-layer.rotate * Math.PI) / 180;
   const dx = px - layer.x;
@@ -50,7 +63,7 @@ export function hitTest(ctx, layer, px, py, slack = 0) {
   return Math.abs(x) <= size.w / 2 + slack && Math.abs(y) <= size.h / 2 + slack;
 }
 
-function drawLayer(ctx, layer, getAsset, scale) {
+function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer, getAsset: GetAsset, scale: number) {
   ctx.save();
   ctx.globalAlpha = layer.opacity;
   ctx.translate(layer.x, layer.y);
@@ -69,7 +82,7 @@ function drawLayer(ctx, layer, getAsset, scale) {
       }
       if (layer.line) {
         ctx.strokeStyle = layer.line;
-        ctx.lineWidth = layer.lineWidth;
+        ctx.lineWidth = layer.lineWidth ?? 1;
         ctx.stroke();
       }
     } else {
@@ -84,13 +97,20 @@ function drawLayer(ctx, layer, getAsset, scale) {
   ctx.restore();
 }
 
-function drawText(ctx, layer, scale) {
+/** Shadow blur and offset as fractions of the font size. */
+const SHADOWS = {
+  soft: { blur: 0.18, offset: 0.05 },
+  hard: { blur: 0, offset: 0.07 },
+  glow: { blur: 0.4, offset: 0 }
+};
+
+function drawText(ctx: CanvasRenderingContext2D, layer: TextLayer, scale: number) {
   if (!layer.text) {
     return;
   }
   const { size, lines, lineHeight, height } = layoutText(ctx, layer);
   const top = -height / 2;
-  const left = line => {
+  const left = (line: Line) => {
     if (layer.align === 'left') {
       return -layer.w / 2;
     }
@@ -123,7 +143,7 @@ function drawText(ctx, layer, scale) {
   }
 
   // Every glyph run with its position; curved text is simply one run per character.
-  const glyphs = [];
+  const glyphs: Glyph[] = [];
   lines.forEach((line, i) => {
     // Optical centre of capital letters inside the line box.
     const baseline = top + i * lineHeight + lineHeight / 2 + size * 0.36;
@@ -138,14 +158,15 @@ function drawText(ctx, layer, scale) {
     }
   });
 
-  let fill = layer.fill;
+  let fill: string | CanvasGradient = layer.fill;
   if (layer.fill2) {
-    fill = ctx.createLinearGradient(0, top, 0, top + height);
-    fill.addColorStop(0.1, layer.fill);
-    fill.addColorStop(0.9, layer.fill2);
+    const blend = ctx.createLinearGradient(0, top, 0, top + height);
+    blend.addColorStop(0.1, layer.fill);
+    blend.addColorStop(0.9, layer.fill2);
+    fill = blend;
   }
 
-  const paint = draw => {
+  const paint = (draw: (glyph: Glyph, x: number, y: number) => void) => {
     for (const glyph of glyphs) {
       if (glyph.angle) {
         ctx.save();
@@ -159,8 +180,8 @@ function drawText(ctx, layer, scale) {
     }
   };
   const outlined = layer.strokeWidth > 0;
-  const outline = (glyph, x, y) => ctx.strokeText(glyph.text, x, y);
-  const body = (glyph, x, y) => {
+  const outline = (glyph: Glyph, x: number, y: number) => ctx.strokeText(glyph.text, x, y);
+  const body = (glyph: Glyph, x: number, y: number) => {
     ctx.fillStyle = glyph.hot ? layer.accent : fill;
     ctx.fillText(glyph.text, x, y);
   };
@@ -171,7 +192,7 @@ function drawText(ctx, layer, scale) {
   if (layer.shadow !== 'none') {
     // Canvas shadows ignore the current transform, so scale them by hand.
     const px = size * scale;
-    const [blur, offset] = { soft: [0.18, 0.05], hard: [0, 0.07], glow: [0.4, 0] }[layer.shadow];
+    const { blur, offset } = SHADOWS[layer.shadow];
     ctx.shadowColor = layer.shadowColor;
     ctx.shadowBlur = px * blur;
     ctx.shadowOffsetX = layer.shadow === 'hard' ? px * offset : 0;
@@ -191,7 +212,7 @@ function drawText(ctx, layer, scale) {
   paint(body);
 }
 
-function placeOnCurve(ctx, line, baseline, curve, glyphs) {
+function placeOnCurve(ctx: CanvasRenderingContext2D, line: Line, baseline: number, curve: number, glyphs: Glyph[]) {
   if (!line.width) {
     return;
   }
@@ -221,7 +242,7 @@ function placeOnCurve(ctx, line, baseline, curve, glyphs) {
   }
 }
 
-function drawMark(ctx, doc, right, bottom) {
+function drawMark(ctx: CanvasRenderingContext2D, doc: Doc, right: number, bottom: number) {
   ctx.font = '600 22px "Helvetica Neue", Arial, sans-serif';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
@@ -234,14 +255,14 @@ function drawMark(ctx, doc, right, bottom) {
 }
 
 /** Safari can't be relied on for canvas filters: shrink to a few pixels and let smoothing do the blur. */
-function drawBlurred(ctx, image, w, h) {
+function drawBlurred(ctx: CanvasRenderingContext2D, image: HTMLImageElement, w: number, h: number) {
   const small = document.createElement('canvas');
   small.width = 24;
   small.height = Math.max(1, Math.round((24 * h) / w));
-  const iw = image.naturalWidth || image.width;
-  const ih = image.naturalHeight || image.height;
+  const iw = image.naturalWidth;
+  const ih = image.naturalHeight;
   const cover = Math.max(small.width / iw, small.height / ih);
-  const sctx = small.getContext('2d');
+  const sctx = context2d(small);
   sctx.drawImage(image, (small.width - iw * cover) / 2, (small.height - ih * cover) / 2, iw * cover, ih * cover);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -250,7 +271,7 @@ function drawBlurred(ctx, image, w, h) {
   ctx.fillRect(0, 0, w, h);
 }
 
-function roundedRect(ctx, x, y, w, h, r) {
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.moveTo(x + radius, y);
   ctx.arcTo(x + w, y, x + w, y + h, radius);

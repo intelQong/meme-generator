@@ -4,19 +4,13 @@
 class Storage {
   /**
    * The prefix to be added to all keys.
-   *
-   * @type {string}
-   * @private
    */
-  #keyPrefix = null;
+  #keyPrefix: string;
 
   /**
    * The storage provider (`localStorage` or `sessionStorage`).
-   *
-   * @type {Storage}
-   * @private
    */
-  #provider = null;
+  #provider: globalThis.Storage;
 
   /**
    * Creates an instance of Storage.
@@ -25,7 +19,7 @@ class Storage {
    * @param {Storage} [provider=localStorage] - The storage provider (`localStorage` or `sessionStorage`).
    * @throws {Error} If prefix is not provided or if the provider is not supported.
    */
-  constructor(prefix, provider = localStorage) {
+  constructor(prefix: string, provider: globalThis.Storage = localStorage) {
     if (!prefix) {
       throw new Error('Storage prefix is required');
     }
@@ -40,11 +34,8 @@ class Storage {
 
   /**
    * Sets a key-value pair in the storage.
-   *
-   * @param {string} key - The key for the data.
-   * @param {*} value - The value to be stored (will be converted to JSON string).
    */
-  set(key, value) {
+  set(key: string, value: unknown): void {
     try {
       this.#provider.setItem(`${this.#keyPrefix}${key}`, JSON.stringify(value));
     } catch (err) {
@@ -54,11 +45,8 @@ class Storage {
 
   /**
    * Retrieves the value associated with the given key from the storage.
-   *
-   * @param {string} key - The key to retrieve the value for.
-   * @returns {*} The value associated with the key, or `null` if key is not found or an error occurs.
    */
-  get(key) {
+  get<T>(key: string): T | null {
     try {
       const value = this.#provider.getItem(`${this.#keyPrefix}${key}`);
       return value ? JSON.parse(value) : null;

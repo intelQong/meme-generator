@@ -1,5 +1,11 @@
 // Every font is open licensed; each licence sits beside its file in assets/fonts.
-export const FONTS = [
+export interface Font {
+  family: string;
+  label: string;
+  url: string;
+}
+
+export const FONTS: Font[] = [
   {
     family: 'Pressuru',
     label: 'Impact style',
@@ -179,9 +185,9 @@ export const FONTS = [
   }
 ];
 
-const loading = new Map();
+const loading = new Map<string, Promise<unknown>>();
 
-export function addFont(family, source) {
+export function addFont(family: string, source: string | ArrayBuffer): Promise<unknown> {
   // Quoted family names: some contain digits. Registered as normal weight so canvas never fakes bold.
   const face = new FontFace(family, source);
   const promise = face.load().then(() => document.fonts.add(face));
@@ -189,7 +195,7 @@ export function addFont(family, source) {
   return promise;
 }
 
-export function loadFont(family) {
+export function loadFont(family: string): Promise<unknown> {
   if (!loading.has(family)) {
     const font = FONTS.find(f => f.family === family);
     if (!font) {
@@ -200,5 +206,5 @@ export function loadFont(family) {
       console.error(`Could not load font ${family}`, err);
     });
   }
-  return loading.get(family)?.catch(() => {});
+  return loading.get(family)?.catch(() => {}) ?? Promise.resolve();
 }

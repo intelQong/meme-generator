@@ -1,5 +1,6 @@
 import globals from 'globals';
 import pluginJs from '@eslint/js';
+import tseslint from 'typescript-eslint';
 
 export default [
   {
@@ -11,6 +12,7 @@ export default [
     }
   },
   pluginJs.configs.recommended,
+  ...tseslint.configs.recommended,
   {
     rules: {
       'no-use-before-define': [

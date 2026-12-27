@@ -1,12 +1,21 @@
-import { LOCAL, ONLINE_HINTS, ONLINE_SKIP } from './templates-data.js';
+import type { Template } from './templates-data.ts';
+import type { TextArea } from './model.ts';
+import { LOCAL, ONLINE_HINTS, ONLINE_SKIP } from './templates-data.ts';
 
 const ONLINE_LIST = 'https://api.imgflip.com/get_memes';
 const FILLER = new Set(['a', 'an', 'the', 'at', 'of', 'in', 'on', 'to', 'and', 'with', 'is', 'his', 'her', 'meme']);
 
+export interface OnlineMeme {
+  id: string;
+  name: string;
+  url: string;
+  box_count: number;
+}
+
 /** Built-in templates in popularity order, mixed with the formats people are captioning right now. */
-export function merge(online) {
-  const byOnlineName = new Map(LOCAL.filter(t => t.online).map(t => [t.online, t]));
-  const popular = [];
+export function merge(online: OnlineMeme[]): Template[] {
+  const byOnlineName = new Map(LOCAL.map(t => [t.online, t]));
+  const popular: Template[] = [];
 
   for (const meme of online) {
     if (ONLINE_SKIP.includes(meme.name)) {
@@ -17,10 +26,10 @@ export function merge(online) {
       local ?? {
         id: `online-${meme.id}`,
         name: meme.name,
-        words: '',
+
         boxes: evenBoxes(meme.box_count),
         url: meme.url,
-        ...ONLINE_HINTS[meme.name]
+        ...(ONLINE_HINTS[meme.name] ?? { words: '' })
       }
     );
   }
@@ -28,19 +37,19 @@ export function merge(online) {
 }
 
 /** Without known positions, stack three or more captions down the picture; two or fewer use top and bottom. */
-function evenBoxes(count) {
+function evenBoxes(count: number): TextArea[] | undefined {
   return count > 2 && count < 8
-    ? Array.from({ length: count }, (_, i) => [0.04, (i + 0.1) / count, 0.92, 0.8 / count])
+    ? Array.from({ length: count }, (_, i): TextArea => [0.04, (i + 0.1) / count, 0.92, 0.8 / count])
     : undefined;
 }
 
-export async function fetchOnline() {
+export async function fetchOnline(): Promise<OnlineMeme[]> {
   const res = await fetch(ONLINE_LIST, { signal: AbortSignal.timeout?.(10000) });
-  const body = await res.json();
+  const body = (await res.json()) as { data: { memes: OnlineMeme[] } };
   return body.data.memes.filter(m => /^https:\/\/i\.imgflip\.com\//.test(m.url));
 }
 
-const wordsOf = text =>
+const wordsOf = (text: string) =>
   text
     .toLowerCase()
     .normalize('NFD')
@@ -49,7 +58,7 @@ const wordsOf = text =>
     .filter(Boolean);
 
 /** Find templates by name or by describing the picture: "man looking back at another woman". */
-export function search(templates, query) {
+export function search(templates: Template[], query: string): Template[] {
   const all = wordsOf(query);
   const terms = all.filter(w => !FILLER.has(w));
   if (!terms.length) {

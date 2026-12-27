@@ -359,12 +359,36 @@ button:disabled,
 }
 
 .home footer {
-  margin-top: 32px;
-  color: var(--muted);
-  font-size: 14px;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin: 40px -16px 0;
+  padding: 36px 24px 8px;
+  text-align: center;
 }
 
-.home footer a {
+/* Same caption style as the hero: the page signs off as a meme. */
+.maker {
+  color: #fff;
+  font: 400 clamp(36px, 10.5vw, 64px) / 1.1 "Anton", Impact, sans-serif;
+  text-transform: uppercase;
+  -webkit-text-stroke: 0.13em #000;
+  paint-order: stroke fill;
+}
+
+.github {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.home small {
+  max-width: 46ch;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.home small a {
   color: inherit;
 }
 

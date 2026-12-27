@@ -1,30 +1,43 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { frame, History, newText } from '../src/js/editor/model.js';
-import { layoutText, parseHighlights } from '../src/js/editor/text-layout.js';
-import { applyLayout, LAYOUTS, reflow } from '../src/js/editor/layouts.js';
-import { merge, search } from '../src/js/editor/templates.js';
+import { frame, History, newText } from '../src/js/editor/model.ts';
+import { layoutText, parseHighlights } from '../src/js/editor/text-layout.ts';
+import type { Measurer } from '../src/js/editor/text-layout.ts';
+import type { Doc, TextLayer } from '../src/js/editor/model.ts';
+import { applyLayout, LAYOUTS, reflow } from '../src/js/editor/layouts.ts';
+import { merge, search } from '../src/js/editor/templates.ts';
 
 // Stand-in canvas: every character is half the font size wide.
-const ctx = {
+const ctx: Measurer = {
   font: '',
-  measureText(text) {
+  measureText(text: string) {
     return { width: Array.from(text).length * parseFloat(this.font) * 0.5 };
   }
 };
-const makeDoc = () =>
-  applyLayout(
-    {
-      v: 1,
-      ratio: 0.75,
-      boxes: null,
-      aspect: null,
-      pad: '#fff',
-      layers: [],
-      photo: { asset: 'a', x: 0, y: 0, w: 1000, h: 750 }
-    },
-    'classic'
-  );
+const makeDoc = () => {
+  const doc: Doc = {
+    v: 1,
+    layout: 'classic',
+    h: 750,
+    ratio: 0.75,
+    boxes: null,
+    bg: '#fff',
+    aspect: null,
+    pad: '#fff',
+    bar: null,
+    mark: '',
+    layers: [],
+    photo: { asset: 'a', x: 0, y: 0, w: 1000, h: 750 }
+  };
+  return applyLayout(doc, 'classic');
+};
+
+const texts = (doc: Doc) => doc.layers.filter((l): l is TextLayer => l.type === 'text');
+const inSlot = (doc: Doc, slot: number) => {
+  const layer = texts(doc).find(l => l.slot === slot);
+  assert.ok(layer, `slot ${slot}`);
+  return layer;
+};
 
 test('text wraps to its width and shrinks to its height limit', () => {
   const layer = newText({ text: 'one two three four five six', w: 300, size: 60 });
@@ -51,26 +64,27 @@ test('starred words are highlighted, lone stars are kept', () => {
 
 test('switching through every layout and back keeps what was typed', () => {
   const doc = makeDoc();
-  doc.layers[0].text = 'top';
-  doc.layers[1].text = 'bottom';
+  inSlot(doc, 0).text = 'top';
+  inSlot(doc, 1).text = 'bottom';
   doc.layers.push(newText({ id: 'extra', text: 'extra' }));
   for (const { id } of LAYOUTS) {
     applyLayout(doc, id);
     for (const text of ['top', 'bottom', 'extra']) {
-      assert.equal(doc.layers.filter(l => l.text === text).length, 1, `${text} in ${id}`);
+      assert.equal(texts(doc).filter(l => l.text === text).length, 1, `${text} in ${id}`);
     }
   }
   applyLayout(doc, 'classic');
-  assert.equal(doc.layers.find(l => l.slot === 0).text, 'top');
-  assert.equal(doc.layers.find(l => l.slot === 1).text, 'bottom');
-  assert.ok(Math.abs(doc.layers.find(l => l.id === 'extra').x - 500) < 0.01);
+  assert.equal(inSlot(doc, 0).text, 'top');
+  assert.equal(inSlot(doc, 1).text, 'bottom');
+  const extra = doc.layers.find(l => l.id === 'extra');
+  assert.ok(extra && Math.abs(extra.x - 500) < 0.01);
 });
 
 test('the caption bar grows with its text and stays put when nothing changes', () => {
   const doc = applyLayout(makeDoc(), 'caption');
   reflow(ctx, doc);
   const before = doc.h;
-  doc.layers[0].text = 'a long caption '.repeat(12);
+  inSlot(doc, 0).text = 'a long caption '.repeat(12);
   reflow(ctx, doc);
   const grown = doc.h;
   assert.ok(grown > before);
@@ -102,7 +116,7 @@ test('undo, redo, and typing as one step', () => {
 
 test('templates are found by describing the picture', () => {
   const all = merge([]);
-  const first = q => search(all, q)[0]?.id;
+  const first = (q: string) => search(all, q)[0]?.id;
   assert.equal(first('man looking back at another woman'), 'distracted-boyfriend');
   assert.equal(first('dog in burning room'), 'this-is-fine');
   assert.equal(first('drake'), 'drake-hotline-bling');
@@ -116,7 +130,7 @@ test('the online list adds new formats without duplicating built-in ones', () =>
     { id: '2', name: 'Brand New Format', url: 'https://i.imgflip.com/b.jpg', box_count: 4 }
   ];
   const all = merge(online);
-  assert.equal(all[0].id, 'drake-hotline-bling');
+  assert.equal(all[0]?.id, 'drake-hotline-bling');
   assert.equal(all.length, merge([]).length + 1);
-  assert.equal(all[1].boxes.length, 4);
+  assert.equal(all[1]?.boxes?.length, 4);
 });

@@ -1,30 +1,47 @@
+import type { TextLayer } from './model.ts';
+
+export interface Run {
+  text: string;
+  hot: boolean;
+  width: number;
+}
+
+export interface Line {
+  runs: Run[];
+  width: number;
+}
+
+/** The parts of a canvas needed to measure text, so tests can stand in for it. */
+export type Measurer = Pick<CanvasRenderingContext2D, 'font'> & { measureText(text: string): { width: number } };
+
 const MIN_SIZE = 14;
 const FALLBACK = '"Helvetica Neue", Arial, "Apple Color Emoji", "Noto Color Emoji", sans-serif';
 
-export const fontString = (layer, size) => `${size}px "${layer.font}", ${FALLBACK}`;
+export const fontString = (layer: Pick<TextLayer, 'font'>, size: number) => `${size}px "${layer.font}", ${FALLBACK}`;
 
 const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter() : null;
 
 /** Split into what a reader sees as single characters, so emoji and accents never break apart. */
-export const characters = text => (segmenter ? Array.from(segmenter.segment(text), s => s.segment) : Array.from(text));
+export const characters = (text: string): string[] =>
+  segmenter ? Array.from(segmenter.segment(text), s => s.segment) : Array.from(text);
 
 /** "a *b c* d" → [{text:'a ',hot:false},{text:'b c',hot:true},{text:' d',hot:false}]. A lone star stays a star. */
-export function parseHighlights(line) {
+export function parseHighlights(line: string): Omit<Run, 'width'>[] {
   return line
     .split(/(\*[^*]+\*)/)
     .filter(Boolean)
     .map(part => (/^\*[^*]+\*$/.test(part) ? { text: part.slice(1, -1), hot: true } : { text: part, hot: false }));
 }
 
-function wrap(measure, text, maxWidth) {
-  const lines = [];
+function wrap(measure: (text: string) => number, text: string, maxWidth: number) {
+  const lines: Line[] = [];
   let broke = false;
 
   for (const paragraph of text.split('\n')) {
-    let runs = [];
+    let runs: Omit<Run, 'width'>[] = [];
     let width = 0;
 
-    const push = (chunk, hot) => {
+    const push = (chunk: string, hot: boolean) => {
       const w = measure(chunk);
       const last = runs.at(-1);
       if (last && last.hot === hot) {
@@ -35,8 +52,9 @@ function wrap(measure, text, maxWidth) {
       width += w;
     };
     const flush = () => {
-      if (runs.length) {
-        runs.at(-1).text = runs.at(-1).text.trimEnd();
+      const last = runs.at(-1);
+      if (last) {
+        last.text = last.text.trimEnd();
       }
       const kept = runs.map(run => ({ ...run, width: measure(run.text) }));
       lines.push({ runs: kept, width: kept.reduce((sum, run) => sum + run.width, 0) });
@@ -74,7 +92,7 @@ function wrap(measure, text, maxWidth) {
 }
 
 /** Wrap a text layer to its width and, when it has a height limit, shrink it until it fits. */
-export function layoutText(ctx, layer) {
+export function layoutText(ctx: Measurer, layer: TextLayer) {
   const text = layer.caps ? layer.text.toUpperCase() : layer.text;
   let size = layer.size;
 

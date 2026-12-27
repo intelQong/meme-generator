@@ -1,7 +1,20 @@
 // Built-in template library. `boxes` are [x, y, width, height] fractions of the picture; "k" = black text for light panels.
 // `online` is the name of the same format in Imgflip's list, used to order templates by popularity and avoid duplicates.
 
-export const LOCAL = [
+import type { TextArea } from './model.ts';
+
+export interface Template {
+  id: string;
+  name: string;
+  words: string;
+  url: string;
+  boxes?: TextArea[];
+  online?: string;
+  /** Position in the "New this month" row. */
+  isNew?: number;
+}
+
+export const LOCAL: Template[] = [
   {
     id: 'afraid-to-ask-andy',
     name: 'Afraid to Ask Andy',
@@ -825,7 +838,7 @@ export const LOCAL = [
 ];
 
 // Search words and text positions for the online formats we know about, by Imgflip name.
-export const ONLINE_HINTS = {
+export const ONLINE_HINTS: Record<string, Pick<Template, 'words' | 'boxes'>> = {
   "Gru's Plan": {
     words: 'despicable me presentation board four panel backfires',
     boxes: [
