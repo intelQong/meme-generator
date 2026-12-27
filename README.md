@@ -22,6 +22,7 @@ A free meme maker for iPhone, Android and computers. Every font, color and layou
 - 18 props such as deal-with-it glasses and laser eyes, plus emoji and your own pictures as stickers
 - Pen, marker, neon line, arrows and circles
 - 14 filters including deep fried, and sliders for brightness, contrast, color, warmth, blur, pixelate, dark edges and grain
+- Crop templates, your own photos and added pictures, freely or to a set shape, and change the crop later
 - Hide a face or a name with a black bar, pixels or blur
 - Drag, pinch and rotate everything, with snapping, layers, undo and redo
 
@@ -54,6 +55,7 @@ HTML, CSS and strict TypeScript with no runtime dependencies, built with [Parcel
 | `src/js/editor/gestures.ts` | Drag, pinch and rotate |
 | `src/js/editor/render.ts` | Drawing the meme |
 | `src/js/editor/collage.ts` | Collage arrangements |
+| `src/js/editor/cropping.ts`, `cropper.ts` | Cropping, and its screen |
 | `src/js/editor/drawing.ts`, `props.ts` | Freehand drawing and meme props |
 | `src/js/editor/effects.ts` | Photo filters and deep fry |
 | `src/js/editor/layouts.ts` | Classic, caption bar, poster and other layouts |

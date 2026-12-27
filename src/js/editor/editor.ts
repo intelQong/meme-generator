@@ -10,6 +10,7 @@ import type {
   Cell,
   CensorLayer,
   Collage,
+  Crop,
   Doc,
   FilterId,
   Layer,
@@ -25,13 +26,15 @@ import type { Rect } from './collage.ts';
 import { extend, fitDrawing, isShape, isUntouched, toDrawing, touches } from './drawing.ts';
 import { findProp, PROPS } from './props.ts';
 import { FONTS, loadFont } from './fonts.ts';
-import { isPlain, NO_EFFECTS, PRESETS, withEffects } from './effects.ts';
+import { isPlain, NO_EFFECTS, PRESETS, sourceOf, withEffects } from './effects.ts';
 import { LOOK_KEYS, LOOKS } from './looks.ts';
 import type { Look } from './looks.ts';
 import { addAsset, COLLAGE_SIDE, getAsset, saveMeme, uploadFont, userFonts } from './store.ts';
 import { bindGestures } from './gestures.ts';
 import type { Point } from './gestures.ts';
 import { openExport } from './export.ts';
+import { cropLayer, cropPhoto } from './cropping.ts';
+import { closeCropper, openCropper } from './cropper.ts';
 
 type Tool = 'layout' | 'sticker' | 'draw' | 'effects' | 'size' | 'layers';
 type TextTab = 'looks' | 'font' | 'color' | 'edge' | 'shape';
@@ -430,7 +433,7 @@ async function changePhoto() {
   try {
     const { id, ratio } = await addAsset(file);
     Object.assign(doc(), { ratio, boxes: null });
-    doc().photo.asset = id;
+    Object.assign(doc().photo, { asset: id, crop: undefined });
     applyLayout(doc(), doc().layout);
     changed();
     renderPanel();
@@ -438,6 +441,28 @@ async function changePhoto() {
     console.error(err);
     toast("That file couldn't be opened as a picture. Try a JPG, PNG or WebP.");
   }
+}
+
+const croppedRatio = (image: HTMLImageElement, crop?: Crop) =>
+  (image.naturalHeight * (crop?.h ?? 1)) / (image.naturalWidth * (crop?.w ?? 1));
+
+/** Crop the selected picture, or the meme's own picture when nothing is selected. */
+function cropPicture() {
+  const layer = selected();
+  const target = layer?.type === 'image' ? layer : doc().photo;
+  const image = target.asset ? getAsset(target.asset) : undefined;
+  if (!image) {
+    return;
+  }
+  openCropper(image, target.crop, crop => {
+    if (layer?.type === 'image') {
+      cropLayer(layer, crop);
+    } else {
+      cropPhoto(doc(), crop, croppedRatio(image, crop));
+    }
+    changed();
+    renderPanel();
+  });
 }
 
 /* ---------- Collage ---------- */
@@ -488,7 +513,7 @@ function endCollage() {
   }
   const asset = doc().photo.asset ?? mainAsset(doc());
   const image = asset ? getAsset(asset) : undefined;
-  doc().ratio = image ? image.naturalHeight / image.naturalWidth : collage.photoRatio;
+  doc().ratio = image ? croppedRatio(image, doc().photo.crop) : collage.photoRatio;
   doc().photo.asset = asset;
   doc().collage = undefined;
   cellIndex = null;
@@ -766,7 +791,7 @@ function propSamples(): string[] {
 const effects = () => doc().effects ?? NO_EFFECTS;
 
 /** Small previews of the open picture, made once per picture. */
-let samples: { asset: string; urls: string[] } | null = null;
+let samples: { key: string; urls: string[] } | null = null;
 
 function presetSamples(): string[] {
   const asset = mainAsset(doc());
@@ -774,20 +799,23 @@ function presetSamples(): string[] {
   if (!asset || !image) {
     return [];
   }
-  if (samples?.asset !== asset) {
+  const crop = doc().collage ? undefined : doc().photo.crop;
+  const key = asset + JSON.stringify(crop);
+  if (samples?.key !== key) {
     const small = document.createElement('canvas');
     small.width = 132;
     small.height = 100;
     const sctx = context2d(small);
-    const { naturalWidth: iw, naturalHeight: ih } = image;
+    const iw = image.naturalWidth * (crop?.w ?? 1);
+    const ih = image.naturalHeight * (crop?.h ?? 1);
     const cover = Math.max(small.width / iw, small.height / ih);
     const [w, h] = [iw * cover, ih * cover];
     const urls = PRESETS.map(({ filter, fry }) => {
-      const picture = withEffects(image, { ...NO_EFFECTS, filter, fry }, w);
-      sctx.drawImage(picture, (small.width - w) / 2, (small.height - h) / 2, w, h);
+      const picture = withEffects(image, { ...NO_EFFECTS, filter, fry }, w, crop);
+      sctx.drawImage(picture, ...sourceOf(picture, crop), (small.width - w) / 2, (small.height - h) / 2, w, h);
       return small.toDataURL('image/jpeg', 0.8);
     });
-    samples = { asset, urls };
+    samples = { key, urls };
   }
   return samples.urls;
 }
@@ -822,6 +850,11 @@ const cellControls = (picture: Cell) => `
   </div>
   ${picture.asset ? slider('cell.zoom', 'Zoom', picture.zoom, 1, 5, 0.05) + '<p class="tip">Drag the picture to move it inside its frame.</p>' : ''}`;
 
+const cropButton = () =>
+  doc().photo.asset && !doc().collage
+    ? `<button class="soft" data-act="crop">${icon('crop')}Crop picture</button>`
+    : '';
+
 const tools: Record<Tool, () => string> = {
   layout: () => `
     ${doc().collage ? collageControls(doc().collage!) : ''}
@@ -830,6 +863,7 @@ const tools: Record<Tool, () => string> = {
       doc().collage
         ? `<div class="row"><button class="soft" data-act="endCollage">${icon('image')}Back to one picture</button></div>`
         : `<div class="row"><button class="soft" data-act="changePhoto">${icon('image')}${doc().photo.asset ? 'Change picture' : 'Add a background picture'}</button>
+      ${cropButton()}
       <button class="soft" data-act="startCollage">${icon('grid')}Make a collage</button></div>`
     }`,
   sticker: () => `
@@ -884,6 +918,7 @@ const tools: Record<Tool, () => string> = {
       <div class="row"><button class="soft" data-act="resetEffects" ${isPlain(fx) ? 'disabled' : ''}>${icon('undo')}Reset effects</button></div>`;
   },
   size: () => `
+    ${cropButton() && `<div class="row">${cropButton()}</div>`}
     <div class="aspects">${ASPECTS.map(([v, label, r]) => `<button class="aspect" data-aspect="${v}" aria-pressed="${String(doc().aspect ?? '') === v}"><i style="aspect-ratio:${r}" class="${v ? '' : 'orig'}" aria-hidden="true"></i><span>${label}</span></button>`).join('')}</div>
     ${doc().aspect ? field('Fill the edges', `<div class="row"><button class="soft" data-act="blur" aria-pressed="${doc().pad === 'blur'}">Blurred picture</button></div>${swatches('doc.pad', doc().pad === 'blur' ? '' : doc().pad)}`) : ''}
     ${field('Background', swatches('doc.bg', doc().bg))}`,
@@ -948,6 +983,7 @@ function renderPanel() {
   } else if (layer) {
     panel.innerHTML = `
       ${layer.type === 'censor' ? censorControls(layer) : ''}
+      ${layer.type === 'image' ? `<div class="row"><button class="soft" data-act="crop">${icon('crop')}Crop</button></div>` : ''}
       ${layerActions(layer)}
       ${slider('rotate', 'Tilt', layer.rotate, -180, 180)}
       ${layer.type === 'censor' ? '' : slider('opacity', 'Opacity', layer.opacity, 0.1, 1, 0.05)}
@@ -1037,7 +1073,14 @@ const acts: Record<string, () => void> = {
     renderPanel();
   },
   startCollage() {
-    makeCollage(doc(), doc().photo.asset ? [doc().photo.asset!] : []);
+    const { asset, crop } = doc().photo;
+    makeCollage(doc(), asset ? [asset] : []);
+    const first = doc().collage?.cells[0];
+    if (first && crop) {
+      // Frames have their own shape, so start from the same part of the picture.
+      Object.assign(first, { cx: crop.x + crop.w / 2, cy: crop.y + crop.h / 2 });
+      first.zoom = Math.min(5, 1 / Math.max(crop.w, crop.h));
+    }
     changed();
     renderPanel();
   },
@@ -1058,6 +1101,7 @@ const acts: Record<string, () => void> = {
     renderPanel();
   },
   changePhoto,
+  crop: cropPicture,
   async addImage() {
     const file = await pickFile('image/*');
     if (file) {
@@ -1425,6 +1469,7 @@ export function openEditor(next: Meme): void {
 
 export async function closeEditor(): Promise<void> {
   textInput.blur();
+  closeCropper();
   if (saveTimer) {
     await save();
   }

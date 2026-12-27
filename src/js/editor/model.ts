@@ -66,6 +66,7 @@ export interface TextLayer extends LayerBase, TextStyle {
 export interface ImageLayer extends LayerBase {
   type: 'image';
   asset: string;
+  crop?: Crop;
   h: number;
   radius: number;
   flip: boolean;
@@ -145,8 +146,17 @@ export interface Effects {
   grain: number;
 }
 
+/** The part of a picture that shows, as fractions of the whole. The picture itself is never cut. */
+export interface Crop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface Photo {
   asset: string | null;
+  crop?: Crop;
   x: number;
   y: number;
   w: number;
@@ -179,8 +189,9 @@ export interface Doc {
   v: 1;
   layout: LayoutId;
   h: number;
-  /** The picture's height divided by its width. */
+  /** The picture's height divided by its width, after cropping. */
   ratio: number;
+  /** Text spots on the whole, uncropped picture. */
   boxes: TextArea[] | null;
   bg: string;
   /** Finished shape as width / height; null keeps the natural shape. */

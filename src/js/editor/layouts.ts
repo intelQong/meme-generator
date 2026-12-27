@@ -19,7 +19,8 @@ interface Built {
 interface Layout {
   id: LayoutId;
   name: string;
-  build(r: number, boxes: TextArea[] | null): Built;
+  /** A text spot that was cropped away is null, so the others keep their numbers. */
+  build(r: number, boxes: (TextArea | null)[] | null): Built;
 }
 
 const slot = (n: Slot, look: string, props: Partial<TextLayer>) => newText({ ...lookStyle(look), slot: n, ...props });
@@ -31,7 +32,7 @@ export const LAYOUTS: Layout[] = [
     name: 'Classic',
     build(r, boxes) {
       const h = DOC_WIDTH * r;
-      const areas: TextArea[] = boxes ?? [
+      const areas: (TextArea | null)[] = boxes ?? [
         [0.02, 0.02, 0.96, Math.min(0.3, 0.2 / r)],
         [0.02, 1 - Math.min(0.3, 0.2 / r) - 0.02, 0.96, Math.min(0.3, 0.2 / r)]
       ];
@@ -39,15 +40,19 @@ export const LAYOUTS: Layout[] = [
         h,
         bg: '#ffffff',
         photo: { x: 0, y: 0, w: DOC_WIDTH, h },
-        layers: areas.map(([x, y, w, bh, dark], i) =>
-          slot(i, dark ? 'Plain' : 'Classic', {
+        layers: areas.flatMap((area, i) => {
+          if (!area) {
+            return [];
+          }
+          const [x, y, w, bh, dark] = area;
+          return slot(i, dark ? 'Plain' : 'Classic', {
             x: (x + w / 2) * DOC_WIDTH,
             y: (y + bh / 2) * h,
             w: w * DOC_WIDTH,
             maxH: bh * h,
             size: Math.min(110, bh * h * 0.62)
-          })
-        )
+          });
+        })
       };
     }
   },
@@ -201,13 +206,37 @@ export const LAYOUTS: Layout[] = [
   }
 ];
 
+/** The template's own text spots, as they fall on the cropped picture. */
+export function boxesIn(doc: Doc): (TextArea | null)[] | null {
+  const { boxes, photo } = doc;
+  if (!boxes || doc.layout !== 'classic' || doc.collage) {
+    return null;
+  }
+  const { crop } = photo;
+  if (!crop) {
+    return boxes;
+  }
+  const kept = boxes.map(([x, y, w, h, dark]): TextArea | null => {
+    const left = Math.max(x, crop.x);
+    const top = Math.max(y, crop.y);
+    const width = Math.min(x + w, crop.x + crop.w) - left;
+    const height = Math.min(y + h, crop.y + crop.h) - top;
+    // Less than half a spot left isn't worth writing in.
+    if (width <= 0 || height <= 0 || width * height < (w * h) / 2) {
+      return null;
+    }
+    return [(left - crop.x) / crop.w, (top - crop.y) / crop.h, width / crop.w, height / crop.h, dark];
+  });
+  return kept.some(Boolean) ? kept : null;
+}
+
 /** Switch layout, carrying typed text across and keeping added layers in place over the picture. */
 export function applyLayout(doc: Doc, id: LayoutId): Doc {
   const layout = LAYOUTS.find(l => l.id === id);
   if (!layout) {
     throw new Error(`Unknown layout ${id}`);
   }
-  const built = layout.build(doc.ratio, id === 'classic' && !doc.collage ? doc.boxes : null);
+  const built = layout.build(doc.ratio, boxesIn({ ...doc, layout: id }));
   const old = doc.photo;
   const k = built.photo.w / old.w;
 
@@ -246,7 +275,7 @@ export function applyLayout(doc: Doc, id: LayoutId): Doc {
     h: built.h,
     bg: built.bg,
     bar: built.bar ?? null,
-    photo: { ...built.photo, asset: doc.photo.asset },
+    photo: { ...built.photo, asset: doc.photo.asset, crop: doc.photo.crop },
     layers: [...built.layers, ...moved]
   });
 }

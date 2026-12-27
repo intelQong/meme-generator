@@ -110,6 +110,28 @@
     </form>
   </dialog>
 
+  <dialog id="cropDialog" class="cropper" aria-labelledby="cropTitle">
+    <header><button type="button" data-close>Cancel</button><h2 id="cropTitle" tabindex="-1" autofocus>Crop</h2><button type="button" id="cropDone" class="primary">Done</button></header>
+    <div id="cropArea" class="crop-area">
+      <div class="crop-frame">
+        <canvas id="cropPicture"></canvas>
+        <div id="cropBox" class="crop-box" tabindex="0" role="group" aria-label="Crop area. Arrow keys move it, Shift and arrow keys resize it."><i data-side="n"></i><i data-side="e"></i><i data-side="s"></i><i data-side="w"></i><i data-side="nw"></i><i data-side="ne"></i><i data-side="sw"></i><i data-side="se"></i></div>
+      </div>
+    </div>
+    <div class="crop-tools">
+      <p class="tip"><span id="cropSize"></span> pixels</p>
+      <button type="button" class="soft" id="cropReset">Reset</button>
+    </div>
+    <div id="cropShapes" class="crop-shapes" role="group" aria-label="Shape">
+      <button type="button" class="soft" data-crop-shape="" aria-pressed="false">Free</button>
+      <button type="button" class="soft" data-crop-shape="original" aria-pressed="false">Original</button>
+      <button type="button" class="soft" data-crop-shape="1" aria-pressed="false">Square</button>
+      <button type="button" class="soft" data-crop-shape="0.8" aria-pressed="false">4:5</button>
+      <button type="button" class="soft" data-crop-shape="0.5625" aria-pressed="false">9:16</button>
+      <button type="button" class="soft" data-crop-shape="1.7777778" aria-pressed="false">16:9</button>
+    </div>
+  </dialog>
+
   <dialog id="linkDialog" class="sheet" aria-labelledby="linkTitle">
     <form id="linkForm">
       <header><h2 id="linkTitle" tabindex="-1">Picture from a link</h2><button type="button" class="round" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>

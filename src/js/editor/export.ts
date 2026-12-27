@@ -25,7 +25,7 @@ const MIN_WIDTH = 1080;
 function nativeScale(doc: Doc): number {
   if (!doc.collage) {
     const image = doc.photo.asset ? getAsset(doc.photo.asset) : undefined;
-    return image ? image.naturalWidth / doc.photo.w : 0;
+    return image ? (image.naturalWidth * (doc.photo.crop?.w ?? 1)) / doc.photo.w : 0;
   }
   const { cells } = doc.collage;
   const scales = cellRects(doc).map((rect, i) => {

@@ -1228,6 +1228,164 @@ button:disabled,
   color: var(--yellow);
 }
 
+/* ---------- Cropping ---------- */
+
+.cropper {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  overflow: hidden;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.cropper[open] {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+}
+
+.cropper header,
+.crop-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+
+.cropper h2 {
+  outline: 0;
+  font-size: 18px;
+}
+
+.crop-area {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--stage);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.crop-frame {
+  position: relative;
+}
+
+.crop-frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.crop-box {
+  position: absolute;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 200vmax rgb(8 10 16 / 0.6);
+  cursor: move;
+  touch-action: none;
+}
+
+.crop-box:focus-visible {
+  outline-offset: 4px;
+}
+
+/* Finger-sized targets; the visible mark is much smaller. */
+.crop-box i {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  margin: -22px;
+}
+
+.crop-box i::after {
+  content: "";
+  position: absolute;
+  inset: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px var(--blue), 0 1px 4px rgb(0 0 0 / 0.45);
+}
+
+.crop-box [data-side="n"],
+.crop-box [data-side="s"] {
+  left: 50%;
+}
+
+.crop-box [data-side="e"],
+.crop-box [data-side="w"] {
+  top: 50%;
+}
+
+.crop-box [data-side="n"]::after,
+.crop-box [data-side="s"]::after {
+  inset: 18px 9px;
+  border-radius: 4px;
+}
+
+.crop-box [data-side="e"]::after,
+.crop-box [data-side="w"]::after {
+  inset: 9px 18px;
+  border-radius: 4px;
+}
+
+.crop-box [data-side^="n"] {
+  top: 0;
+}
+
+.crop-box [data-side^="s"] {
+  top: 100%;
+}
+
+.crop-box [data-side$="w"] {
+  left: 0;
+}
+
+.crop-box [data-side$="e"] {
+  left: 100%;
+}
+
+.crop-box [data-side="n"],
+.crop-box [data-side="s"] {
+  cursor: ns-resize;
+}
+
+.crop-box [data-side="e"],
+.crop-box [data-side="w"] {
+  cursor: ew-resize;
+}
+
+.crop-box [data-side="nw"],
+.crop-box [data-side="se"] {
+  cursor: nwse-resize;
+}
+
+.crop-box [data-side="ne"],
+.crop-box [data-side="sw"] {
+  cursor: nesw-resize;
+}
+
+.is-fixed [data-side="n"],
+.is-fixed [data-side="e"],
+.is-fixed [data-side="s"],
+.is-fixed [data-side="w"] {
+  display: none;
+}
+
+.crop-shapes {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.crop-shapes button {
+  flex: none;
+}
+
 /* ---------- Bigger screens ---------- */
 
 @media (min-width: 640px) {

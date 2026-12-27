@@ -1,4 +1,4 @@
-import type { Effects, FilterId } from './model.ts';
+import type { Crop, Effects, FilterId } from './model.ts';
 import { context2d } from '../ui.ts';
 
 /** Safari's canvas filters aren't dependable, so every effect here works on the pixels directly. */
@@ -249,16 +249,25 @@ function idOf(image: HTMLImageElement): number {
   return id;
 }
 
+/** The part of a picture to draw, in its own pixels. */
+const partOf = ({ naturalWidth: iw, naturalHeight: ih }: HTMLImageElement, crop?: Crop) =>
+  [(crop?.x ?? 0) * iw, (crop?.y ?? 0) * ih, (crop?.w ?? 1) * iw, (crop?.h ?? 1) * ih] as const;
+
+/** What to copy from a result of `withEffects`: finished copies are cropped already, the original isn't. */
+export const sourceOf = (picture: HTMLImageElement | HTMLCanvasElement, crop?: Crop) =>
+  picture instanceof HTMLImageElement ? partOf(picture, crop) : ([0, 0, picture.width, picture.height] as const);
+
 /**
  * The picture with its effects, about as large as it will be drawn (`width` in real pixels).
- * Without effects that is the picture itself, or a smaller copy when it is far bigger than needed.
+ * Without effects that is the picture itself (see `sourceOf`), or a smaller copy when it is far bigger than needed.
  */
 export function withEffects(
   image: HTMLImageElement,
   fx: Effects | undefined,
-  width: number
+  width: number,
+  crop?: Crop
 ): HTMLImageElement | HTMLCanvasElement {
-  const { naturalWidth: iw, naturalHeight: ih } = image;
+  const [, , iw, ih] = partOf(image, crop);
   const longest = Math.max(iw, ih);
   const wanted = (width * longest) / iw;
   let side = Math.min(longest, SIZES.find(size => size >= wanted) ?? SIZES.at(-1)!);
@@ -277,13 +286,13 @@ export function withEffects(
     side = Math.min(longest, Math.round(900 - 5 * fx.fry));
   }
 
-  const key = `${idOf(image)}:${side}:${JSON.stringify(fx)}`;
+  const key = `${idOf(image)}:${side}:${JSON.stringify([fx, crop])}`;
   const ready = cache.get(key);
   if (ready) {
     return ready;
   }
 
-  const base = shrunk(image, side, fx.pixelate);
+  const base = shrunk(image, side, fx.pixelate, crop);
   const pixels = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
   if (fx !== NO_EFFECTS) {
     processPixels(pixels.data, pixels.width, pixels.height, fx);
@@ -305,13 +314,14 @@ export function withEffects(
 /** Preview-sized copies: shrinking a big photo is the slow part, and a slider needs it on every step. */
 const shrunkCopies = new Map<string, ImageData>();
 
-function shrunk(image: HTMLImageElement, side: number, pixelate: number): ImageData {
-  const key = `${idOf(image)}:${side}:${pixelate}`;
+function shrunk(image: HTMLImageElement, side: number, pixelate: number, crop?: Crop): ImageData {
+  const key = `${idOf(image)}:${side}:${pixelate}:${JSON.stringify(crop)}`;
   const ready = shrunkCopies.get(key);
   if (ready) {
     return ready;
   }
-  const { naturalWidth: iw, naturalHeight: ih } = image;
+  const part = partOf(image, crop);
+  const [, , iw, ih] = part;
   const longest = Math.max(iw, ih);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round((iw * side) / longest));
@@ -319,9 +329,9 @@ function shrunk(image: HTMLImageElement, side: number, pixelate: number): ImageD
   const ctx = context2d(canvas);
   if (pixelate) {
     const across = Math.max(4, Math.round(160 * (1 - pixelate / 100) ** 1.6));
-    drawPixelated(ctx, image, across, Math.max(1, Math.round((across * ih) / iw)));
+    drawPixelated(ctx, image, part, across, Math.max(1, Math.round((across * ih) / iw)));
   } else {
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, ...part, 0, 0, canvas.width, canvas.height);
   }
   const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
   if (side <= KEEP_UP_TO) {
@@ -333,11 +343,17 @@ function shrunk(image: HTMLImageElement, side: number, pixelate: number): ImageD
   return data;
 }
 
-function drawPixelated(ctx: CanvasRenderingContext2D, image: HTMLImageElement, across: number, down: number): void {
+function drawPixelated(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  part: ReturnType<typeof partOf>,
+  across: number,
+  down: number
+): void {
   const small = document.createElement('canvas');
   small.width = across;
   small.height = down;
-  context2d(small).drawImage(image, 0, 0, across, down);
+  context2d(small).drawImage(image, ...part, 0, 0, across, down);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(small, 0, 0, ctx.canvas.width, ctx.canvas.height);
 }

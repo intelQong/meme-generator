@@ -1,11 +1,11 @@
 import { frame } from './model.ts';
-import type { CensorLayer, Doc, Layer, TextLayer } from './model.ts';
+import type { CensorLayer, Crop, Doc, Layer, TextLayer } from './model.ts';
 import { characters, layoutText } from './text-layout.ts';
 import type { Line, Measurer } from './text-layout.ts';
 import { context2d } from '../ui.ts';
 import { cellRects, mainAsset, placeInCell } from './collage.ts';
 import { drawStrokes } from './drawing.ts';
-import { withEffects } from './effects.ts';
+import { sourceOf, withEffects } from './effects.ts';
 import { findProp } from './props.ts';
 
 type GetAsset = (id: string) => HTMLImageElement | undefined;
@@ -29,10 +29,11 @@ export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAss
 
   const main = mainAsset(doc);
   const original = main ? getAsset(main) : undefined;
-  const photo = original && withEffects(original, doc.effects, doc.photo.w * scale);
+  const crop = doc.collage ? undefined : doc.photo.crop;
+  const photo = original && withEffects(original, doc.effects, doc.photo.w * scale, crop);
 
   if (doc.aspect && doc.pad === 'blur' && photo) {
-    drawBlurred(ctx, photo, w, h);
+    drawBlurred(ctx, photo, crop, w, h);
   }
 
   ctx.translate(ox, oy);
@@ -44,7 +45,7 @@ export function render(ctx: CanvasRenderingContext2D, doc: Doc, getAsset: GetAss
   if (doc.collage) {
     drawCollage(ctx, doc, getAsset, scale);
   } else if (photo) {
-    ctx.drawImage(photo, doc.photo.x, doc.photo.y, doc.photo.w, doc.photo.h);
+    ctx.drawImage(photo, ...sourceOf(photo, crop), doc.photo.x, doc.photo.y, doc.photo.w, doc.photo.h);
   }
   for (const layer of doc.layers) {
     if (!layer.hidden) {
@@ -130,7 +131,7 @@ function drawLayer(ctx: CanvasRenderingContext2D, layer: Layer, getAsset: GetAss
       if (image) {
         ctx.clip();
         ctx.scale(layer.flip ? -1 : 1, 1);
-        ctx.drawImage(image, -w / 2, -h / 2, w, h);
+        ctx.drawImage(image, ...sourceOf(image, layer.crop), -w / 2, -h / 2, w, h);
       }
     }
   }
@@ -419,15 +420,28 @@ function drawMark(ctx: CanvasRenderingContext2D, doc: Doc, right: number, bottom
 }
 
 /** Safari can't be relied on for canvas filters: shrink to a few pixels and let smoothing do the blur. */
-function drawBlurred(ctx: CanvasRenderingContext2D, image: HTMLImageElement | HTMLCanvasElement, w: number, h: number) {
+function drawBlurred(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement | HTMLCanvasElement,
+  crop: Crop | undefined,
+  w: number,
+  h: number
+) {
   const small = document.createElement('canvas');
   small.width = 24;
   small.height = Math.max(1, Math.round((24 * h) / w));
-  const iw = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
-  const ih = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+  const part = sourceOf(image, crop);
+  const [, , iw, ih] = part;
   const cover = Math.max(small.width / iw, small.height / ih);
   const sctx = context2d(small);
-  sctx.drawImage(image, (small.width - iw * cover) / 2, (small.height - ih * cover) / 2, iw * cover, ih * cover);
+  sctx.drawImage(
+    image,
+    ...part,
+    (small.width - iw * cover) / 2,
+    (small.height - ih * cover) / 2,
+    iw * cover,
+    ih * cover
+  );
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(small, 0, 0, w, h);

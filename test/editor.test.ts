@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { frame, History, newDrawing, newText } from '../src/js/editor/model.ts';
+import { frame, History, newCensor, newDrawing, newImage, newText } from '../src/js/editor/model.ts';
 import { layoutText, parseHighlights } from '../src/js/editor/text-layout.ts';
 import type { Measurer } from '../src/js/editor/text-layout.ts';
 import type { Doc, TextLayer } from '../src/js/editor/model.ts';
@@ -9,6 +9,7 @@ import { NO_EFFECTS, PRESETS, isPlain, processPixels } from '../src/js/editor/ef
 import { makeOpaque } from '../src/js/editor/render.ts';
 import { cellRects, COLLAGES, fillCells, layoutFor, newCell, placeInCell } from '../src/js/editor/collage.ts';
 import { extend, fitDrawing, isUntouched, toDrawing, touches } from '../src/js/editor/drawing.ts';
+import { cropLayer, cropPhoto, dragCrop, fitShape } from '../src/js/editor/cropping.ts';
 import { merge, search } from '../src/js/editor/templates.ts';
 
 // Stand-in canvas: every character is half the font size wide.
@@ -254,4 +255,73 @@ test('a circle is erased by its line, not its empty middle', () => {
   const oval = { pen: 'oval' as const, color: '#f00', size: 10, points: [0, 0, 200, 100] };
   assert.ok(touches(oval, 200, 50, 2));
   assert.ok(!touches(oval, 100, 50, 2));
+});
+
+test('crop handles stay inside the picture and hold a fixed shape', () => {
+  const from = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+  for (const handle of ['move', 'n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']) {
+    for (const d of [-3, -0.3, 0, 0.3, 3]) {
+      for (const shape of handle.length === 2 ? [null, 0.4, 1, 2.5] : [null]) {
+        const c = dragCrop(shape ? fitShape(from, shape) : from, handle, d, -d, shape);
+        assert.ok(c.x > -1e-9 && c.y > -1e-9 && c.x + c.w < 1 + 1e-9 && c.y + c.h < 1 + 1e-9, `${handle} ${d}`);
+        assert.ok(c.w > 0.049 && c.h > 0.049, `${handle} ${d} too small`);
+        assert.ok(!shape || Math.abs(c.w / c.h - shape) < 1e-9, `${handle} ${d} lost its shape`);
+      }
+    }
+  }
+});
+
+test('cropping keeps styles and keeps a hidden area over the same thing', () => {
+  for (const { id } of LAYOUTS) {
+    const doc = applyLayout(makeDoc(), id);
+    const spot = (fx: number, fy: number) => ({ x: doc.photo.x + fx * doc.photo.w, y: doc.photo.y + fy * doc.photo.h });
+    const caption = texts(doc).find(l => l.slot === 0);
+    Object.assign(caption ?? {}, { text: 'hello', fill: '#123456' });
+    doc.layers.push(newCensor({ ...spot(0.75, 0.5), w: 100, h: 50 }));
+    reflow(ctx, doc);
+    const start = structuredClone(doc);
+    cropPhoto(doc, { x: 0.5, y: 0, w: 0.5, h: 1 }, 1.5);
+    reflow(ctx, doc);
+    const censor = doc.layers.find(l => l.type === 'censor')!;
+    assert.ok(Math.abs(censor.x - doc.photo.x - doc.photo.w / 2) < 0.01, `${id} x`);
+    assert.ok(Math.abs(censor.y - doc.photo.y - doc.photo.h / 2) < 0.01, `${id} y`);
+    assert.ok(Math.abs(censor.w - (200 * doc.photo.w) / start.photo.w) < 0.01, `${id} size`);
+    if (caption) {
+      assert.equal(inSlot(doc, 0).fill, '#123456');
+    }
+    cropPhoto(doc, undefined, 0.75);
+    reflow(ctx, doc);
+    assert.ok(Math.abs(doc.h - start.h) < 0.01, `${id} height comes back`);
+    doc.layers.forEach((l, i) => {
+      const was = start.layers[i]!;
+      assert.ok(Math.hypot(l.x - was.x, l.y - was.y, l.w - was.w) < 0.01, `${id} layer ${i} comes back`);
+    });
+  }
+});
+
+test('text spots outside the crop go, but typed words stay and return to their spot', () => {
+  const doc = makeDoc();
+  doc.boxes = [
+    [0.5, 0, 0.5, 0.5, 'k'],
+    [0.5, 0.5, 0.5, 0.5, 'k']
+  ];
+  applyLayout(doc, 'classic');
+  inSlot(doc, 1).text = 'bottom';
+  cropPhoto(doc, { x: 0, y: 0, w: 1, h: 0.5 }, 0.375);
+  assert.deepEqual(texts(doc).map(l => [l.text, l.slot]), [['', 0], ['bottom', undefined]]); // prettier-ignore
+  assert.ok(texts(doc)[1]!.y < doc.h);
+  assert.deepEqual(texts(applyLayout(structuredClone(doc), 'classic')).map(l => l.slot), [0, undefined]); // prettier-ignore
+  cropPhoto(doc, { x: 0, y: 0.5, w: 1, h: 0.5 }, 0.375);
+  assert.equal(inSlot(doc, 1).text, 'bottom');
+  assert.equal(texts(doc).length, 1);
+  cropPhoto(doc, undefined, 0.75);
+  assert.equal(texts(doc).length, 2);
+});
+
+test('cropping an added picture leaves the visible part where it was', () => {
+  const layer = newImage({ asset: 'a', x: 500, y: 500, w: 400, h: 200, rotate: 90, flip: true });
+  cropLayer(layer, { x: 0.5, y: 0, w: 0.5, h: 1 });
+  assert.deepEqual([layer.x, layer.y, layer.w, layer.h].map(Math.round), [500, 400, 200, 200]);
+  cropLayer(layer, undefined);
+  assert.deepEqual([layer.x, layer.y, layer.w, layer.h].map(Math.round), [500, 500, 400, 200]);
 });
